@@ -60,7 +60,10 @@ async def save_file(
     safe_name = Path(filename or "upload.bin").name
     if not safe_name:
         raise ValidationError("文件名不合法")
-    if kind not in {"requirement", "material", "submission", "attachment"}:
+    # 「最终提交」文件类型已与「本次提交」合并，旧客户端传入时按阶段材料处理。
+    if kind == "submission":
+        kind = "material"
+    if kind not in {"requirement", "material", "attachment"}:
         raise ValidationError("文件类型不合法")
 
     project_dir = settings.upload_path / str(project_id)

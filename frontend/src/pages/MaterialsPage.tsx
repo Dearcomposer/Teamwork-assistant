@@ -5,7 +5,7 @@ import { useApp } from "../context";
 import { KIND_LABELS, fileSize, formatDateTime } from "../utils";
 import { useProject } from "./ProjectLayout";
 
-const KINDS = ["requirement", "material", "submission", "attachment"];
+const KINDS = ["requirement", "material", "attachment"];
 const MEMBER_KINDS = ["material", "attachment"];
 
 export default function MaterialsPage() {
@@ -140,7 +140,7 @@ export default function MaterialsPage() {
         <div>
           <h2>材料与文件</h2>
           <p className="muted small">
-            上传作业要求、阶段材料和最终提交件。材料会自动关联任务并提取文本，供巡检和评分检查使用。
+            上传作业要求、阶段材料和附件。材料会自动关联任务并提取文本，供巡检和评分检查使用。
             {isLead
               ? "你是队长，可上传任意类型并关联任意任务。"
               : "你只能上传「阶段材料/附件」，且必须关联自己负责的任务。"}
@@ -198,10 +198,10 @@ export default function MaterialsPage() {
           <span className="pill">{selectedIds.length} 个文件</span>
         </div>
         <p className="muted small">
-          评审只会读取这里选中的文件作为最终提交稿；未选中的阶段材料与历史草稿不会进入评分。
+          最终稿只需要一个动作：把要交的文件「加入本次提交」后保存。评审和导出提交包都以这份清单为准。
           {!project.submission_selection_set &&
             selectedIds.length === 0 &&
-            "尚未设置过提交清单，系统会临时使用标记为「最终提交」的旧文件。"}
+            "尚未设置过提交清单，勾选文件后保存即可；旧版标记为最终提交的文件会在启动时自动带入。"}
           {project.submission_selection_set &&
             selectedIds.length === 0 &&
             "本次提交已清空，评审不会读取任何文件，请重新勾选最终提交稿后保存。"}

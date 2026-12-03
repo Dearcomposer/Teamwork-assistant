@@ -103,6 +103,18 @@ async def init_db() -> None:
             "UPDATE projects SET submission_selection_set = TRUE "
             "WHERE submission_file_ids IS NOT NULL AND submission_file_ids::text NOT IN ('[]', 'null')"
         )
+        # 合并「最终提交」文件类型与「本次提交」清单：
+        # 1) 尚未设置过清单的项目，把旧的最终稿带入清单（主动清空过的项目保持为空）；
+        # 2) 之后把旧的 submission 类型统一为阶段材料，只保留「加入本次提交」一个动作。
+        await conn.exec_driver_sql(
+            "UPDATE projects p SET submission_file_ids = COALESCE(("
+            "SELECT json_agg(f.id ORDER BY f.created_at) FROM files f "
+            "WHERE f.project_id = p.id AND f.kind = 'submission'"
+            "), '[]'::json), submission_selection_set = TRUE "
+            "WHERE p.submission_selection_set = FALSE AND EXISTS ("
+            "SELECT 1 FROM files f WHERE f.project_id = p.id AND f.kind = 'submission')"
+        )
+        await conn.exec_driver_sql("UPDATE files SET kind = 'material' WHERE kind = 'submission'")
         # 任务交接：交付文件、交接说明与交接时间
         await conn.exec_driver_sql(
             "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS handoff_note TEXT NOT NULL DEFAULT ''"
