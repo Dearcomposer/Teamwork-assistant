@@ -124,6 +124,8 @@ class ProjectOut(ORMModel):
     rubric_text: str
     # 队长选定的「本次提交」文件集合
     submission_file_ids: list[int] = Field(default_factory=list)
+    # 是否已设置过提交清单（True 时以 submission_file_ids 为准，允许为空）
+    submission_selection_set: bool = False
     owner_id: int | None
     created_at: datetime
     members: list[MemberOut] = Field(default_factory=list)

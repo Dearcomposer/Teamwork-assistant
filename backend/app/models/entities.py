@@ -59,6 +59,8 @@ class Project(Base, TimestampMixin):
     rubric_text: Mapped[str] = mapped_column(Text, default="")
     # 队长选定的「本次提交」文件集合；为空时兼容旧的 kind=submission 文件
     submission_file_ids: Mapped[list] = mapped_column(JSON, default=list)
+    # 是否已设置过提交清单：False=从未设置（可兼容旧文件），True=以 submission_file_ids 为准（允许为空）
+    submission_selection_set: Mapped[bool] = mapped_column(Boolean, default=False)
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
     members: Mapped[list[Membership]] = relationship(

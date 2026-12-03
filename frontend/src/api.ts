@@ -76,6 +76,8 @@ export interface Project {
   rubric_text: string;
   /** 队长选定的「本次提交」文件 ID 集合 */
   submission_file_ids: number[];
+  /** 是否已设置过提交清单（true 时以 submission_file_ids 为准，允许为空） */
+  submission_selection_set: boolean;
   owner_id: number | null;
   created_at: string;
   members: Member[];

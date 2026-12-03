@@ -95,6 +95,14 @@ async def init_db() -> None:
         await conn.exec_driver_sql(
             "ALTER TABLE projects ADD COLUMN IF NOT EXISTS submission_file_ids JSON NOT NULL DEFAULT '[]'::json"
         )
+        # 是否已设置过提交清单；旧库中非空清单视为已设置，避免回退到“自动带入旧最终稿”
+        await conn.exec_driver_sql(
+            "ALTER TABLE projects ADD COLUMN IF NOT EXISTS submission_selection_set BOOLEAN NOT NULL DEFAULT FALSE"
+        )
+        await conn.exec_driver_sql(
+            "UPDATE projects SET submission_selection_set = TRUE "
+            "WHERE submission_file_ids IS NOT NULL AND submission_file_ids::text NOT IN ('[]', 'null')"
+        )
         # 提醒：记录风险类型与等级，并把旧的共享已读状态恢复为未解决（已读改为按用户记录）
         await conn.exec_driver_sql("ALTER TABLE reminders ADD COLUMN IF NOT EXISTS code VARCHAR(30) NOT NULL DEFAULT ''")
         await conn.exec_driver_sql(

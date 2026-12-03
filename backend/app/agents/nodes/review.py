@@ -130,7 +130,9 @@ def _pending_materials_review(
 async def collect_submission(state: ReviewState) -> dict[str, Any]:
     async with SessionLocal() as session:
         project, tasks, _deps, _deps_map, files, members = await _load_board(session, state["project_id"])
-        selected = file_service.select_submission_files(files, project.submission_file_ids)
+        selected = file_service.select_submission_files(
+            files, project.submission_file_ids, project.submission_selection_set
+        )
         submission_text, digest = file_service.submission_digest(selected)
         rubric_items = heuristics.parse_rubric(project.rubric_text or "")
         snapshot = {
@@ -170,7 +172,9 @@ async def rubric_review(state: ReviewState) -> dict[str, Any]:
     async with SessionLocal() as session:
         project, tasks, _deps, _deps_map, files, members = await _load_board(session, state["project_id"])
         rubric_items = heuristics.parse_rubric(project.rubric_text or "")
-        selected = file_service.select_submission_files(files, project.submission_file_ids)
+        selected = file_service.select_submission_files(
+            files, project.submission_file_ids, project.submission_selection_set
+        )
         readable = file_service.readable_submission_files(selected)
 
         # 没有可读取的提交稿时只提示待补材料，不给出任何预估分。

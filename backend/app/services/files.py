@@ -116,13 +116,18 @@ async def requirement_corpus(session: AsyncSession, project_id: int) -> str:
     return "\n\n".join(f"[{r.filename}]\n{r.extracted_text}" for r in rows)
 
 
-def select_submission_files(files: list[FileAsset], submission_file_ids: list[int] | None) -> list[FileAsset]:
+def select_submission_files(
+    files: list[FileAsset],
+    submission_file_ids: list[int] | None,
+    selection_configured: bool = False,
+) -> list[FileAsset]:
     """确定评审使用的提交文件集合。
 
-    优先使用队长选定的文件；未选择时兼容旧的 kind=submission 文件。
+    - selection_configured=True：队长设置过清单，完全以清单位准；清空后就是空集合。
+    - selection_configured=False：从未设置过，才兼容旧的 kind=submission 文件。
     """
     ids = [int(item) for item in (submission_file_ids or [])]
-    if ids:
+    if selection_configured or ids:
         wanted = set(ids)
         return [file for file in files if file.id in wanted]
     return [file for file in files if file.kind == "submission"]

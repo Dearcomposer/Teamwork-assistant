@@ -72,6 +72,7 @@ async def list_projects(session: AsyncSession, viewer_id: int | None = None) -> 
                 requirement_text=project.requirement_text,
                 rubric_text=project.rubric_text,
                 submission_file_ids=list(project.submission_file_ids or []),
+                submission_selection_set=bool(project.submission_selection_set),
                 owner_id=project.owner_id,
                 created_at=project.created_at,
                 members=[member_out(m) for m in project.members],
@@ -411,6 +412,7 @@ async def set_submission_files(
         if invalid:
             raise ValidationError(f"以下文件不属于该项目：{invalid}")
     project.submission_file_ids = unique_ids
+    project.submission_selection_set = True
     session.add(
         ChangeLog(
             project_id=project.id,

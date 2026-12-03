@@ -84,12 +84,18 @@ export default function MaterialsPage() {
   };
 
   const saveSubmission = async () => {
+    if (
+      selectedIds.length === 0 &&
+      !window.confirm("保存空清单后，评审将不再读取旧最终稿。确认清空本次提交？")
+    ) {
+      return;
+    }
     setSubmissionBusy(true);
     setError("");
     try {
       await api.setSubmission(project.id, selectedIds);
       await refresh();
-      setToast("本次提交文件已保存");
+      setToast(selectedIds.length ? "本次提交文件已保存" : "本次提交已清空，请重新选择最终提交稿");
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -175,7 +181,12 @@ export default function MaterialsPage() {
         </div>
         <p className="muted small">
           评审只会读取这里选中的文件作为最终提交稿；未选中的阶段材料与历史草稿不会进入评分。
-          {selectedIds.length === 0 && "未选择时，系统会临时使用标记为「最终提交」的旧文件。"}
+          {!project.submission_selection_set &&
+            selectedIds.length === 0 &&
+            "尚未设置过提交清单，系统会临时使用标记为「最终提交」的旧文件。"}
+          {project.submission_selection_set &&
+            selectedIds.length === 0 &&
+            "本次提交已清空，评审不会读取任何文件，请重新勾选最终提交稿后保存。"}
         </p>
         {isLead ? (
           <button className="btn ghost small-btn" onClick={saveSubmission} disabled={submissionBusy}>
