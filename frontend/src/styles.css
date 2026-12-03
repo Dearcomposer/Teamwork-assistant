@@ -1137,13 +1137,6 @@ textarea {
   font-weight: 600;
 }
 
-.drawer-people {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 14px;
-}
-
 /* task handoff */
 .handoff-section {
   display: flex;

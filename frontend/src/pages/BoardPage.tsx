@@ -711,18 +711,6 @@ function TaskDrawer({
           )}
         </div>
 
-        <div className="drawer-people">
-          {members.map((member) => (
-            <span key={member.user_id} className="owner">
-              <span className="avatar tiny" style={{ background: member.avatar_color }}>
-                {initials(member.name)}
-              </span>
-              {member.name}
-              {member.user_id === task.owner_id ? "（当前）" : ""}
-            </span>
-          ))}
-        </div>
-
         {error && <div className="alert error">{error}</div>}
         <div className="drawer-actions">
           <button className="btn ghost" onClick={onClose}>
