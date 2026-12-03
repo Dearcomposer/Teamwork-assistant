@@ -2,6 +2,14 @@
 
 $ErrorActionPreference = 'Stop'
 
+# 统一控制台编码：Windows PowerShell 5.1 在 UTF-8/GBK 混用时中文会重影（每个汉字显示两次）或乱码。
+try {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    $OutputEncoding = [System.Text.Encoding]::UTF8
+    $env:PYTHONIOENCODING = 'utf-8'
+} catch {
+}
+
 $Root = Split-Path -Parent $PSScriptRoot
 $Backend = Join-Path $Root 'backend'
 $Frontend = Join-Path $Root 'frontend'

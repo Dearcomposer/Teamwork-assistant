@@ -2,6 +2,15 @@
 $Logs = Join-Path $Root 'logs'
 New-Item -ItemType Directory -Force -Path $Logs | Out-Null
 
+# 统一控制台编码：Windows PowerShell 5.1 在 UTF-8/GBK 混用时中文会重影（每个汉字显示两次）或乱码。
+# 同时让 Python 子进程用 UTF-8 输出，与上面的解码编码保持一致，Tee 写日志也不会乱码。
+try {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    $OutputEncoding = [System.Text.Encoding]::UTF8
+    $env:PYTHONIOENCODING = 'utf-8'
+} catch {
+}
+
 try {
     $Host.UI.RawUI.WindowTitle = 'groupwork-postgres (local PostgreSQL)'
 } catch {
