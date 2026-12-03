@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# 环境变量与本地数据
+.env
+backend/data/
+backend/.env
+
+# 运行日志
+logs/
+backend/logs/
+*.log
+
+# 本地构建缓存 / 下载的二进制包
+backend/.tmp_pg/
+
+# 前端
+node_modules/
+dist/
+.vite/
+*.local
+
+# 截图与临时产物
+.screenshots/
+
+# 本地数据库残留（防御性，已由 backend/data/ 覆盖）
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
