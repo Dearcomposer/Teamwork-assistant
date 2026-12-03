@@ -95,6 +95,12 @@ async def init_db() -> None:
         await conn.exec_driver_sql(
             "ALTER TABLE projects ADD COLUMN IF NOT EXISTS submission_file_ids JSON NOT NULL DEFAULT '[]'::json"
         )
+        # 提醒：记录风险类型与等级，并把旧的共享已读状态恢复为未解决（已读改为按用户记录）
+        await conn.exec_driver_sql("ALTER TABLE reminders ADD COLUMN IF NOT EXISTS code VARCHAR(30) NOT NULL DEFAULT ''")
+        await conn.exec_driver_sql(
+            "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS severity VARCHAR(10) NOT NULL DEFAULT 'medium'"
+        )
+        await conn.exec_driver_sql("UPDATE reminders SET status = 'open' WHERE status = 'read'")
 
     await _backfill_user_uids()
 

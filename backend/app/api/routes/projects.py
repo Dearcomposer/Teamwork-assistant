@@ -40,7 +40,7 @@ async def create_project(
     user: Annotated[User, Depends(current_user)],
 ):
     project = await project_service.create_project(session, payload, creator_id=user.id)
-    return await project_service.project_detail(session, project.id)
+    return await project_service.project_detail(session, project.id, viewer_id=user.id)
 
 
 @router.get("/{project_id}", response_model=ProjectDetailOut)
@@ -51,7 +51,7 @@ async def get_project_detail(
 ):
     project = await project_service.get_project(session, project_id)
     ensure_member(project, user.id, "查看该项目")
-    return await project_service.project_detail(session, project_id)
+    return await project_service.project_detail(session, project_id, viewer_id=user.id)
 
 
 @router.patch("/{project_id}", response_model=ProjectOut)
@@ -64,7 +64,7 @@ async def update_project(
     project = await project_service.get_project(session, project_id)
     ensure_lead(project, user.id, "修改项目设置")
     await project_service.update_project(session, project_id, payload)
-    detail = await project_service.project_detail(session, project_id)
+    detail = await project_service.project_detail(session, project_id, viewer_id=user.id)
     return ProjectOut(**detail.model_dump(exclude={"tasks", "files", "reminders", "latest_run"}))
 
 

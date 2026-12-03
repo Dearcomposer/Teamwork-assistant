@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.checkpointer import checkpointer_manager
@@ -14,13 +14,13 @@ from app.agents.llm import llm
 from app.api.deps import current_user
 from app.core.config import settings
 from app.core.database import get_session
-from app.models import Reminder, SchedulerRun, User
+from app.models import Reminder, ReminderRead, SchedulerRun, User
 from app.schemas import ReminderOut
 from app.scheduler.jobs import inspect_project
 from app.scheduler.worker import scheduler_status
 from app.services.access import ensure_member
-from app.services.common import NotFoundError
-from app.services.projects import get_project
+from app.services.common import NotFoundError, reminder_out
+from app.services.projects import get_project, reminder_read_map
 
 router = APIRouter(tags=["system"])
 
@@ -124,10 +124,16 @@ async def list_reminders(
     project = await get_project(session, project_id)
     ensure_member(project, user.id, "查看提醒")
     stmt = select(Reminder).where(Reminder.project_id == project_id)
-    if status:
+    if status in {"open", "resolved"}:
         stmt = stmt.where(Reminder.status == status)
-    rows = (await session.execute(stmt.order_by(Reminder.created_at.desc()))).scalars().all()
-    return [ReminderOut.model_validate(r) for r in rows]
+    stmt = stmt.order_by(Reminder.created_at.desc())
+    rows = list((await session.execute(stmt)).scalars().all())
+    reads = await reminder_read_map(session, [row.id for row in rows], user.id)
+    if status == "read":
+        rows = [row for row in rows if row.id in reads]
+    elif status == "unread":
+        rows = [row for row in rows if row.id not in reads]
+    return [reminder_out(row, reads.get(row.id)) for row in rows]
 
 
 @router.patch("/reminders/{reminder_id}", response_model=ReminderOut)
@@ -142,7 +148,28 @@ async def update_reminder(
         raise NotFoundError(f"提醒 {reminder_id} 不存在")
     project = await get_project(session, reminder.project_id)
     ensure_member(project, user.id, "处理提醒")
+
+    if payload.status == "read":
+        # 已读只记录到当前用户，不影响其他成员，也不改变风险是否解决。
+        record = (
+            await session.execute(
+                select(ReminderRead).where(
+                    ReminderRead.reminder_id == reminder.id,
+                    ReminderRead.user_id == user.id,
+                )
+            )
+        ).scalars().first()
+        if record is None:
+            record = ReminderRead(reminder_id=reminder.id, user_id=user.id)
+            session.add(record)
+            await session.commit()
+            await session.refresh(record)
+        return reminder_out(reminder, record.read_at)
+
     reminder.status = payload.status
+    if payload.status == "open":
+        # 重新打开时清除所有人的已读，确保风险再次被看到。
+        await session.execute(delete(ReminderRead).where(ReminderRead.reminder_id == reminder.id))
     await session.commit()
     await session.refresh(reminder)
-    return ReminderOut.model_validate(reminder)
+    return reminder_out(reminder)

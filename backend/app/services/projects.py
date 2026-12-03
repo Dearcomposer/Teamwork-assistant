@@ -1,11 +1,24 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.uid import extract_uid, is_valid_uid
-from app.models import AgentRun, ChangeLog, FileAsset, Membership, Project, Reminder, Task, TaskDependency, User
+from app.models import (
+    AgentRun,
+    ChangeLog,
+    FileAsset,
+    Membership,
+    Project,
+    Reminder,
+    ReminderRead,
+    Task,
+    TaskDependency,
+    User,
+)
 from app.schemas import (
     CollaboratorOut,
     MemberOut,
@@ -22,6 +35,7 @@ from app.services.common import (
     compute_stats,
     file_out,
     member_out,
+    reminder_out,
     task_out,
     utcnow,
 )
@@ -273,7 +287,30 @@ async def update_project(session: AsyncSession, project_id: int, payload: Projec
     return project
 
 
-async def project_detail(session: AsyncSession, project_id: int) -> ProjectDetailOut:
+async def reminder_read_map(
+    session: AsyncSession,
+    reminder_ids: list[int],
+    viewer_id: int | None,
+) -> dict[int, datetime]:
+    """返回指定查看者对这些提醒的已读时间；未登录查看者视为全部未读。"""
+    if not viewer_id or not reminder_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(ReminderRead).where(
+                ReminderRead.reminder_id.in_(reminder_ids),
+                ReminderRead.user_id == viewer_id,
+            )
+        )
+    ).scalars().all()
+    return {row.reminder_id: row.read_at for row in rows}
+
+
+async def project_detail(
+    session: AsyncSession,
+    project_id: int,
+    viewer_id: int | None = None,
+) -> ProjectDetailOut:
     project = await get_project(session, project_id)
     task_rows = (
         await session.execute(
@@ -296,14 +333,20 @@ async def project_detail(session: AsyncSession, project_id: int) -> ProjectDetai
             select(FileAsset).where(FileAsset.project_id == project_id).order_by(FileAsset.created_at.desc())
         )
     ).scalars().all()
-    reminders = (
+    # 只把风险尚未解决的提醒展示给当前查看者，并按查看者过滤掉自己已读的。
+    reminder_rows = (
         await session.execute(
             select(Reminder)
-            .where(Reminder.project_id == project_id, Reminder.status == "open")
+            .where(Reminder.project_id == project_id, Reminder.status != "resolved")
             .order_by(Reminder.created_at.desc())
-            .limit(20)
         )
     ).scalars().all()
+    reads = await reminder_read_map(session, [row.id for row in reminder_rows], viewer_id)
+    reminders = [
+        reminder_out(row, reads.get(row.id))
+        for row in reminder_rows
+        if viewer_id is None or row.id not in reads
+    ][:20]
 
     latest_run = (
         await session.execute(

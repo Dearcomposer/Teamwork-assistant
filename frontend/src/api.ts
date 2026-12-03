@@ -139,9 +139,14 @@ export interface Reminder {
   task_id: number | null;
   user_id: number | null;
   kind: string;
+  code?: string;
+  severity?: string;
   message: string;
   due_at: string | null;
   status: string;
+  /** 当前登录用户是否已读 */
+  read?: boolean;
+  read_at?: string | null;
   created_at: string;
 }
 

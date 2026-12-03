@@ -272,10 +272,15 @@ class ReminderOut(ORMModel):
     task_id: int | None
     user_id: int | None
     kind: str
+    code: str = ""
+    severity: str = "medium"
     message: str
     due_at: datetime | None
     status: str
     created_at: datetime
+    # 当前查看者是否已读；与 status（风险是否解决）分开
+    read: bool = False
+    read_at: datetime | None = None
 
 
 # ---------- agent ----------

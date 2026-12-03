@@ -204,10 +204,26 @@ class Reminder(Base):
     task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"))
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     kind: Mapped[str] = mapped_column(String(30))  # deadline / blocked / missing_material / adjustment
+    # 风险类型（对应巡检 finding.type），同一任务同一风险持续更新而不是重复创建
+    code: Mapped[str] = mapped_column(String(30), default="")
+    severity: Mapped[str] = mapped_column(String(10), default="medium")  # high / medium / low
     message: Mapped[str] = mapped_column(Text)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    status: Mapped[str] = mapped_column(String(20), default="open")  # open / read / resolved
+    # 只表示风险是否解决：open / resolved；旧库的 read 会在启动时迁移为 open
+    status: Mapped[str] = mapped_column(String(20), default="open")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ReminderRead(Base):
+    """按用户记录提醒已读；与 Reminder.status（风险是否解决）互不影响。"""
+
+    __tablename__ = "reminder_reads"
+    __table_args__ = (UniqueConstraint("reminder_id", "user_id", name="uq_reminder_read_user"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    reminder_id: Mapped[int] = mapped_column(ForeignKey("reminders.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class SchedulerRun(Base):

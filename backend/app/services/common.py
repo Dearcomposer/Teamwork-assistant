@@ -3,8 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from app.models import FileAsset, Membership, Project, Task, TaskDependency, User
-from app.schemas import FileOut, MemberOut, ProjectStats, TaskOut
+from app.models import FileAsset, Membership, Project, Reminder, Task, TaskDependency, User
+from app.schemas import FileOut, MemberOut, ProjectStats, ReminderOut, TaskOut
 
 
 class ServiceError(Exception):
@@ -118,6 +118,14 @@ def file_out(file: FileAsset, uploader_name: str | None = None) -> FileOut:
         created_at=file.created_at,
         download_url=f"/api/files/{file.id}/download",
     )
+
+
+def reminder_out(reminder: Reminder, read_at: datetime | None = None) -> ReminderOut:
+    """把提醒转换为带“当前查看者是否已读”的输出。"""
+    out = ReminderOut.model_validate(reminder)
+    out.read = read_at is not None
+    out.read_at = read_at
+    return out
 
 
 def compute_stats(project: Project, tasks: list[Task], file_count: int) -> ProjectStats:
