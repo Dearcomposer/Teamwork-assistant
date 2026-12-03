@@ -528,3 +528,10 @@ Remove-Item -Recurse -Force backend\data\pgdata
 ```
 
 再次启动会重新建表并写入演示用户与演示项目（统一初始密码 `groupwork123`）。
+
+---
+
+## 13. 许可证
+
+本项目采用 [MIT License](LICENSE) 发布，版权归 Dearcomposer 所有（2026）。
+
