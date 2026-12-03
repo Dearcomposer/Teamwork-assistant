@@ -1,15 +1,25 @@
 from __future__ import annotations
 
+import csv
+import io
 import uuid
+import zipfile
 from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models import FileAsset, User
+from app.models import FileAsset, Project, Task, User
 from app.schemas import FileOut
-from app.services.common import NotFoundError, ValidationError, file_out
+from app.services.common import NotFoundError, ValidationError, ensure_utc, file_out, utcnow
+
+KIND_LABELS = {
+    "requirement": "作业要求",
+    "material": "阶段材料",
+    "submission": "最终提交",
+    "attachment": "附件",
+}
 
 
 def extract_text(path: Path) -> str:
@@ -207,5 +217,81 @@ def submission_digest(
         note = "\n（内容较长，仅读取前 %d 字）" % len(included) if status == "partial" else ""
         parts.append(f"[文件：{file.filename}]\n{included}{note}")
     return "\n\n".join(parts), entries
+
+
+def _version_time(created_at) -> str:
+    value = ensure_utc(created_at)
+    return value.strftime("%Y-%m-%d %H:%M") if value else ""
+
+
+async def submission_package(session: AsyncSession, project: Project) -> tuple[bytes, str]:
+    """把「本次提交」文件打包成 ZIP，并附一张文件名/任务/版本时间清单。"""
+    files = (
+        await session.execute(
+            select(FileAsset)
+            .where(FileAsset.project_id == project.id)
+            .order_by(FileAsset.created_at)
+        )
+    ).scalars().all()
+    selected = select_submission_files(
+        files, project.submission_file_ids, bool(project.submission_selection_set)
+    )
+    if not selected:
+        raise ValidationError("本次提交还没有选择文件，请先在材料页加入本次提交")
+
+    task_ids = {file.task_id for file in selected if file.task_id}
+    tasks = (
+        {
+            task.id: task
+            for task in (
+                await session.execute(select(Task).where(Task.id.in_(task_ids)))
+            ).scalars().all()
+        }
+        if task_ids
+        else {}
+    )
+
+    buffer = io.BytesIO()
+    used_names: dict[str, int] = {}
+    rows: list[list[str]] = []
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for file in selected:
+            arcname = Path(file.filename).name or f"file-{file.id}"
+            if arcname in used_names:
+                used_names[arcname] += 1
+                stem, dot, suffix = arcname.rpartition(".")
+                if dot:
+                    arcname = f"{stem}（{used_names[arcname]}）.{suffix}"
+                else:
+                    arcname = f"{arcname}（{used_names[arcname]}）"
+            else:
+                used_names[arcname] = 1
+            try:
+                data = Path(file.stored_path).read_bytes()
+            except OSError:
+                data = b""
+            archive.writestr(arcname, data)
+            task = tasks.get(file.task_id)
+            rows.append(
+                [
+                    file.filename,
+                    task.title if task else "未关联任务",
+                    KIND_LABELS.get(file.kind, file.kind),
+                    _version_time(file.created_at),
+                    str(file.size_bytes),
+                ]
+            )
+
+        manifest = io.StringIO()
+        writer = csv.writer(manifest)
+        writer.writerow(["文件名", "对应任务", "文件类型", "版本时间", "大小(字节)"])
+        writer.writerows(rows)
+        archive.writestr("提交清单.csv", manifest.getvalue().encode("utf-8-sig"))
+
+    safe_title = "".join(
+        ch for ch in project.title if ch not in '\\/:*?"<>|'
+    ).strip()[:60] or f"项目{project.id}"
+    filename = f"{safe_title}-提交包-{utcnow().strftime('%Y%m%d')}.zip"
+    return buffer.getvalue(), filename
 
 

@@ -21,6 +21,7 @@ export default function MaterialsPage() {
   const [toast, setToast] = useState("");
   const [selectedIds, setSelectedIds] = useState<number[]>(project.submission_file_ids ?? []);
   const [submissionBusy, setSubmissionBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
 
   useEffect(() => {
     setFiles(project.files);
@@ -39,6 +40,10 @@ export default function MaterialsPage() {
   const myTasks = project.tasks.filter((task) => task.owner_id === currentUser?.id);
   const selectableTasks = isLead ? project.tasks : myTasks;
   const allowedKinds = isLead ? KINDS : MEMBER_KINDS;
+  const savedSubmissionCount = project.submission_file_ids?.length ?? 0;
+  const effectiveSubmissionCount = project.submission_selection_set
+    ? savedSubmissionCount
+    : files.filter((item) => item.kind === "submission").length;
 
   useEffect(() => {
     if (!allowedKinds.includes(kind)) setKind("material");
@@ -100,6 +105,19 @@ export default function MaterialsPage() {
       setError((err as Error).message);
     } finally {
       setSubmissionBusy(false);
+    }
+  };
+
+  const exportPackage = async () => {
+    setExportBusy(true);
+    setError("");
+    try {
+      await api.exportSubmission(project.id);
+      setToast("提交包已开始下载，内含文件名、任务与版本时间清单");
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setExportBusy(false);
     }
   };
 
@@ -189,9 +207,20 @@ export default function MaterialsPage() {
             "本次提交已清空，评审不会读取任何文件，请重新勾选最终提交稿后保存。"}
         </p>
         {isLead ? (
-          <button className="btn ghost small-btn" onClick={saveSubmission} disabled={submissionBusy}>
-            {submissionBusy ? "保存中…" : "保存本次提交"}
-          </button>
+          <div className="inline-actions">
+            <button className="btn ghost small-btn" onClick={saveSubmission} disabled={submissionBusy}>
+              {submissionBusy ? "保存中…" : "保存本次提交"}
+            </button>
+            <button
+              className="btn primary small-btn"
+              onClick={exportPackage}
+              disabled={exportBusy || effectiveSubmissionCount === 0}
+              title={effectiveSubmissionCount === 0 ? "先勾选并保存本次提交文件" : undefined}
+            >
+              {exportBusy ? "打包中…" : "导出提交包（ZIP）"}
+            </button>
+            <span className="muted small">ZIP 内附文件名、对应任务与版本时间清单。</span>
+          </div>
         ) : (
           <span className="muted small">由队长选择本次提交文件。</span>
         )}

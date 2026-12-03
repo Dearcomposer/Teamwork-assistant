@@ -456,6 +456,35 @@ export const api = {
     anchor.remove();
     URL.revokeObjectURL(objectUrl);
   },
+  exportSubmission: async (projectId: number) => {
+    const token = getToken();
+    const response = await fetch(`${API_BASE}/projects/${projectId}/submission/export`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    if (!response.ok) {
+      if (response.status === 401) handleUnauthorized();
+      let detail = `导出失败（${response.status}）`;
+      try {
+        const data = await response.json();
+        detail = data.detail || detail;
+      } catch {
+        /* ignore */
+      }
+      throw new Error(String(detail));
+    }
+    const blob = await response.blob();
+    const disposition = response.headers.get("Content-Disposition") || "";
+    const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+    const filename = match ? decodeURIComponent(match[1]) : "提交包.zip";
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = objectUrl;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(objectUrl);
+  },
   startPlan: (projectId: number) =>
     request<AgentRun>(`/projects/${projectId}/agent/plan`, { method: "POST" }),
   startMonitor: (projectId: number) =>

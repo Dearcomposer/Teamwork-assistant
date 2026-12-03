@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import current_user
@@ -71,6 +72,24 @@ async def list_files(
     project = await project_service.get_project(session, project_id)
     ensure_member(project, user.id, "查看材料")
     return await file_service.list_files(session, project_id, kind)
+
+
+@router.get("/projects/{project_id}/submission/export")
+async def export_submission(
+    project_id: int,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(current_user)],
+):
+    project = await project_service.get_project(session, project_id)
+    ensure_member(project, user.id, "导出本次提交")
+    content, filename = await file_service.submission_package(session, project)
+    return Response(
+        content=content,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+        },
+    )
 
 
 @router.get("/files/{file_id}/download")
