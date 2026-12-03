@@ -261,6 +261,12 @@ async def update_task(
         # 交接内容清空时同步清掉交接时间，避免下游误以为仍有交付。
         has_handoff = bool((task.handoff_note or "").strip()) or bool(task.handoff_file_ids)
         task.handed_off_at = utcnow() if has_handoff else None
+        if any(key in changes for key in HANDOFF_FIELDS):
+            # 上游重新交付（或撤回）后，下游之前“已接收/需要补充”的反馈已失效，
+            # 清掉旧反馈让下游重新确认，否则会一直停留在“需要补充”且无法接收。
+            await session.execute(
+                delete(TaskHandoffAck).where(TaskHandoffAck.upstream_task_id == task.id)
+            )
 
     if changes or task.progress != old_progress:
         session.add(
