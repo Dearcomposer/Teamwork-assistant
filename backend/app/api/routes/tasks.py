@@ -11,6 +11,7 @@ from app.models import User
 from app.schemas import (
     BlockRequest,
     HandoffAckRequest,
+    MyNextStepsOut,
     ProgressCreate,
     ProgressOut,
     TaskBatchResult,
@@ -36,6 +37,14 @@ async def list_tasks(
     project = await project_service.get_project(session, project_id)
     ensure_member(project, user.id, "查看看板")
     return await task_service.list_tasks(session, project_id)
+
+
+@router.get("/my/next-steps", response_model=MyNextStepsOut)
+async def my_next_steps(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(current_user)],
+):
+    return await task_service.my_next_steps(session, user.id)
 
 
 @router.post("/projects/{project_id}/tasks", response_model=TaskOut, status_code=201)

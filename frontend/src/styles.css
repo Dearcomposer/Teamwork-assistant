@@ -496,6 +496,60 @@ textarea {
   gap: 18px;
 }
 
+/* my next steps */
+.next-steps {
+  margin-bottom: 26px;
+}
+
+.next-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.next-step-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+
+.next-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+
+.next-step-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid #eef2f7;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: var(--ink);
+  transition: 0.16s ease;
+}
+
+.next-step-item:hover {
+  border-color: #c7d2fe;
+  background: #f5f7ff;
+}
+
+.next-step-item strong {
+  font-size: 14px;
+}
+
+.next-step-project {
+  font-size: 11px;
+  color: var(--muted);
+}
+
 .project-card {
   display: flex;
   flex-direction: column;

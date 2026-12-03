@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { api, Project } from "../api";
+import { MyNextSteps, api, Project } from "../api";
 import { TopBar } from "../components/TopBar";
 import { useApp } from "../context";
 import { PROJECT_STATUS_LABELS, daysLeft, formatDate, initials } from "../utils";
@@ -29,6 +29,7 @@ export default function ProjectsPage() {
   const { currentUser } = useApp();
   const navigate = useNavigate();
   const [projects, setProjects] = useState<Project[]>([]);
+  const [nextSteps, setNextSteps] = useState<MyNextSteps | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -37,9 +38,11 @@ export default function ProjectsPage() {
 
   const load = () => {
     setLoading(true);
-    api
-      .listProjects()
-      .then(setProjects)
+    Promise.all([api.listProjects(), api.myNextSteps()])
+      .then(([projectList, steps]) => {
+        setProjects(projectList);
+        setNextSteps(steps);
+      })
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false));
   };
@@ -98,6 +101,60 @@ export default function ProjectsPage() {
         </section>
 
         {error && <div className="alert error">{error}</div>}
+
+        <section className="next-steps">
+          <div className="section-head">
+            <h2>我的下一步</h2>
+            <span className="muted">今天轮到我做什么</span>
+          </div>
+          {!nextSteps ? (
+            <div className="empty-card">正在整理你的待办…</div>
+          ) : (
+            (() => {
+              const groups = [
+                { title: "即将到期", items: nextSteps.due_soon },
+                { title: "上游已交付，可以开工", items: nextSteps.ready_to_start },
+                { title: "需要我补充材料", items: nextSteps.needs_more },
+              ].filter((group) => group.items.length > 0);
+              if (groups.length === 0) {
+                return (
+                  <div className="empty-card">
+                    今天没有待处理事项。可以到项目里看看全组进度，或提前准备后续材料。
+                  </div>
+                );
+              }
+              return (
+                <div className="next-steps-grid">
+                  {groups.map((group) => (
+                    <div key={group.title} className="next-step-group">
+                      <div className="next-step-head">
+                        <strong>{group.title}</strong>
+                        <span className="pill">{group.items.length}</span>
+                      </div>
+                      {group.items.map((item) => (
+                        <Link
+                          key={`${item.kind}-${item.project_id}-${item.task_id}-${item.upstream_task_id ?? ""}`}
+                          className="next-step-item"
+                          to={`/projects/${item.project_id}?task=${item.task_id}`}
+                        >
+                          <span className="next-step-project">{item.project_title}</span>
+                          <strong>{item.task_title}</strong>
+                          <span className="muted small">{item.message}</span>
+                        </Link>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              );
+            })()
+          )}
+        </section>
+
+        <section className="section-head">
+          <h2>我的项目</h2>
+          <span className="muted">{projects.length} 个项目</span>
+        </section>
+
         {loading ? (
           <div className="empty-card">正在加载项目…</div>
         ) : projects.length === 0 ? (

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { FileAsset, Task, TaskHandoff, api } from "../api";
 import { useApp } from "../context";
@@ -30,6 +30,7 @@ export default function BoardPage() {
   const { project, refresh, isLead } = useProject();
   const { currentUser } = useApp();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [activeTask, setActiveTask] = useState<Task | null>(null);
   const [busy, setBusy] = useState("");
   const [toast, setToast] = useState("");
@@ -76,6 +77,18 @@ export default function BoardPage() {
   const sortedTasks = sortTasks(project.tasks);
   const blockedTasks = sortedTasks.filter((task) => task.is_blocked);
   const unassignedTasks = sortedTasks.filter((task) => task.owner_id == null);
+
+  // 从「我的下一步」直达具体任务：打开对应任务抽屉后清理地址栏参数。
+  const focusTaskId = Number(searchParams.get("task") ?? "");
+  useEffect(() => {
+    if (!focusTaskId) return;
+    const target = project.tasks.find((task) => task.id === focusTaskId);
+    if (!target) return;
+    setActiveTask(target);
+    const next = new URLSearchParams(searchParams);
+    next.delete("task");
+    setSearchParams(next, { replace: true });
+  }, [focusTaskId, project.tasks, searchParams, setSearchParams]);
 
   return (
     <section className="board-section">

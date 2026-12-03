@@ -265,6 +265,24 @@ class HandoffAckRequest(BaseModel):
     note: str = ""
 
 
+class NextStepItem(BaseModel):
+    kind: Literal["due_soon", "ready_to_start", "needs_more"]
+    project_id: int
+    project_title: str
+    task_id: int
+    task_title: str
+    due_date: datetime | None = None
+    message: str = ""
+    upstream_task_id: int | None = None
+    upstream_task_title: str | None = None
+
+
+class MyNextStepsOut(BaseModel):
+    due_soon: list[NextStepItem] = Field(default_factory=list)
+    ready_to_start: list[NextStepItem] = Field(default_factory=list)
+    needs_more: list[NextStepItem] = Field(default_factory=list)
+
+
 class BlockRequest(BaseModel):
     reason: str
 

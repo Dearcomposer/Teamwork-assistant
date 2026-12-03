@@ -161,6 +161,24 @@ export interface TaskHandoff {
   waiting: WaitingTask[];
 }
 
+export interface NextStepItem {
+  kind: "due_soon" | "ready_to_start" | "needs_more";
+  project_id: number;
+  project_title: string;
+  task_id: number;
+  task_title: string;
+  due_date: string | null;
+  message: string;
+  upstream_task_id: number | null;
+  upstream_task_title: string | null;
+}
+
+export interface MyNextSteps {
+  due_soon: NextStepItem[];
+  ready_to_start: NextStepItem[];
+  needs_more: NextStepItem[];
+}
+
 export interface Message {
   id: number;
   project_id: number;
@@ -368,6 +386,7 @@ export const api = {
     request<Member[]>(`/projects/${projectId}/members/${userId}`, { method: "DELETE" }),
 
   listProjects: () => request<Project[]>("/projects"),
+  myNextSteps: () => request<MyNextSteps>("/my/next-steps"),
   getProject: (id: number) => request<ProjectDetail>(`/projects/${id}`),
   createProject: (payload: Record<string, unknown>) =>
     request<ProjectDetail>("/projects", { method: "POST", body: JSON.stringify(payload) }),

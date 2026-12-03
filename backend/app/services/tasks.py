@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from math import ceil
+
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -7,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import (
     ChangeLog,
     FileAsset,
+    Membership,
     ProgressUpdate,
     Project,
     Task,
@@ -18,6 +21,8 @@ from app.models import (
 from app.schemas import (
     HandoffAckRequest,
     HandoffFileOut,
+    MyNextStepsOut,
+    NextStepItem,
     ProgressCreate,
     ProgressOut,
     TaskBatchResult,
@@ -31,7 +36,15 @@ from app.schemas import (
 )
 from app.services import dependencies as dependency_service
 from app.services.access import ensure_member, is_lead, member_ids
-from app.services.common import ForbiddenError, NotFoundError, ValidationError, jsonable, task_out, utcnow
+from app.services.common import (
+    ForbiddenError,
+    NotFoundError,
+    ValidationError,
+    ensure_utc,
+    jsonable,
+    task_out,
+    utcnow,
+)
 from app.services.projects import get_project
 
 # 只能由任务负责人本人修改的字段（状态由进度推导，不再单独存储）
@@ -463,6 +476,139 @@ async def ack_task_handoff(
     )
     await session.commit()
     return await task_handoff_detail(session, task.id, actor)
+
+
+async def my_next_steps(session: AsyncSession, viewer_id: int) -> MyNextStepsOut:
+    """聚合当前用户的三类下一步：即将到期、上游已交付、需自己补充。"""
+    project_ids = list(
+        (
+            await session.execute(
+                select(Membership.project_id).where(Membership.user_id == viewer_id)
+            )
+        ).scalars().all()
+    )
+    if not project_ids:
+        return MyNextStepsOut()
+
+    projects = {
+        project.id: project
+        for project in (
+            await session.execute(select(Project).where(Project.id.in_(project_ids)))
+        ).scalars().all()
+    }
+    tasks = list(
+        (
+            await session.execute(
+                select(Task).where(
+                    Task.project_id.in_(project_ids), Task.archived.is_(False)
+                )
+            )
+        ).scalars().all()
+    )
+    task_map = {task.id: task for task in tasks}
+    task_ids = set(task_map)
+    deps = (
+        (
+            await session.execute(
+                select(TaskDependency).where(TaskDependency.task_id.in_(task_ids))
+            )
+        ).scalars().all()
+        if task_ids
+        else []
+    )
+    deps_map: dict[int, list[int]] = {}
+    for dep in deps:
+        deps_map.setdefault(dep.task_id, []).append(dep.depends_on_id)
+    acks = (
+        (
+            await session.execute(
+                select(TaskHandoffAck).where(TaskHandoffAck.task_id.in_(task_ids))
+            )
+        ).scalars().all()
+        if task_ids
+        else []
+    )
+    ack_map = {(row.task_id, row.upstream_task_id): row for row in acks}
+
+    def project_title(project_id: int) -> str:
+        project = projects.get(project_id)
+        return project.title if project else f"项目 #{project_id}"
+
+    now = utcnow()
+    due_soon: list[NextStepItem] = []
+    ready_to_start: list[NextStepItem] = []
+    needs_more: list[NextStepItem] = []
+
+    for task in tasks:
+        if task.owner_id != viewer_id or task.progress >= 100:
+            continue
+        due = ensure_utc(task.due_date)
+        if due is not None:
+            seconds = (due - now).total_seconds()
+            if seconds <= 3 * 86400:
+                if seconds < 0:
+                    message = f"已逾期 {max(1, ceil(-seconds / 86400))} 天"
+                else:
+                    message = f"剩 {max(1, ceil(seconds / 86400))} 天到期"
+                due_soon.append(
+                    NextStepItem(
+                        kind="due_soon",
+                        project_id=task.project_id,
+                        project_title=project_title(task.project_id),
+                        task_id=task.id,
+                        task_title=task.title,
+                        due_date=due,
+                        message=message,
+                    )
+                )
+        for upstream_id in deps_map.get(task.id, []):
+            upstream = task_map.get(upstream_id)
+            if upstream is None or upstream.handed_off_at is None:
+                continue
+            if (task.id, upstream_id) in ack_map:
+                continue
+            ready_to_start.append(
+                NextStepItem(
+                    kind="ready_to_start",
+                    project_id=task.project_id,
+                    project_title=project_title(task.project_id),
+                    task_id=task.id,
+                    task_title=task.title,
+                    message=f"上游「{upstream.title}」已交付，可以开始",
+                    upstream_task_id=upstream.id,
+                    upstream_task_title=upstream.title,
+                )
+            )
+
+    for (consumer_id, upstream_id), ack in ack_map.items():
+        if ack.status != "needs_more":
+            continue
+        upstream = task_map.get(upstream_id)
+        if upstream is None or upstream.owner_id != viewer_id:
+            continue
+        consumer = task_map.get(consumer_id)
+        message = f"「{consumer.title if consumer else '下游任务'}」需要你补充交付材料"
+        if ack.note:
+            message += f"：{ack.note}"
+        needs_more.append(
+            NextStepItem(
+                kind="needs_more",
+                project_id=upstream.project_id,
+                project_title=project_title(upstream.project_id),
+                task_id=upstream.id,
+                task_title=upstream.title,
+                message=message,
+                upstream_task_id=consumer_id,
+                upstream_task_title=consumer.title if consumer else None,
+            )
+        )
+
+    due_soon.sort(key=lambda item: item.due_date or now)
+    return MyNextStepsOut(
+        due_soon=due_soon[:8],
+        ready_to_start=ready_to_start[:8],
+        needs_more=needs_more[:8],
+    )
 
 
 async def add_progress(
