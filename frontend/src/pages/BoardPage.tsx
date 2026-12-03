@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { FileAsset, Task, TaskHandoff, api } from "../api";
 import { useApp } from "../context";
@@ -29,50 +29,15 @@ function sortTasks(tasks: Task[]): Task[] {
 export default function BoardPage() {
   const { project, refresh, isLead } = useProject();
   const { currentUser } = useApp();
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeTask, setActiveTask] = useState<Task | null>(null);
-  const [busy, setBusy] = useState("");
   const [toast, setToast] = useState("");
-  const [error, setError] = useState("");
 
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(""), 3600);
     return () => window.clearTimeout(timer);
   }, [toast]);
-
-  const runMonitor = async () => {
-    setBusy("monitor");
-    setError("");
-    try {
-      const run = await api.startMonitor(project.id);
-      await refresh();
-      if (run.status === "waiting_confirmation") {
-        navigate("insights");
-      } else {
-        setToast("巡检已完成");
-      }
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy("");
-    }
-  };
-
-  const runReview = async () => {
-    setBusy("review");
-    setError("");
-    try {
-      await api.startReview(project.id);
-      await refresh();
-      navigate("insights");
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy("");
-    }
-  };
 
   const sortedTasks = sortTasks(project.tasks);
   const blockedTasks = sortedTasks.filter((task) => task.is_blocked);
@@ -102,26 +67,16 @@ export default function BoardPage() {
           </p>
         </div>
         <div className="toolbar-actions">
-          <button
-            className="btn ghost"
-            onClick={runMonitor}
-            disabled={busy !== "" || !project.tasks.length || !isLead}
-            title={!isLead ? "只有队长可以运行巡检" : undefined}
-          >
-            {busy === "monitor" ? "巡检中…" : "运行巡检"}
-          </button>
-          <button
-            className="btn primary"
-            onClick={runReview}
-            disabled={busy !== "" || !project.tasks.length || !isLead}
-            title={!isLead ? "只有队长可以发起评分检查" : undefined}
-          >
-            {busy === "review" ? "检查中…" : "按评分标准检查"}
-          </button>
+          {project.reminders.length > 0 ? (
+            <Link className="btn ghost risk-entry" to="insights">
+              {project.reminders.length} 项风险待处理
+            </Link>
+          ) : (
+            <span className="muted small">暂无待处理风险</span>
+          )}
         </div>
       </div>
 
-      {error && <div className="alert error">{error}</div>}
       {toast && <div className="alert success">{toast}</div>}
 
       {!project.tasks.length ? (

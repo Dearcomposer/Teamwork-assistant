@@ -501,6 +501,11 @@ textarea {
   margin-bottom: 26px;
 }
 
+.risk-entry {
+  color: var(--danger);
+  border-color: #fecaca;
+}
+
 .next-steps-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
