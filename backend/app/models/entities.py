@@ -123,6 +123,10 @@ class Task(Base, TimestampMixin):
     order_index: Mapped[int] = mapped_column(Integer, default=0)
     source_run_id: Mapped[int | None] = mapped_column(Integer)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 任务交接：负责人完成时选定的交付文件与一句交接说明
+    handoff_note: Mapped[str] = mapped_column(Text, default="")
+    handoff_file_ids: Mapped[list] = mapped_column(JSON, default=list)
+    handed_off_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class TaskDependency(Base):
@@ -132,6 +136,27 @@ class TaskDependency(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
     depends_on_id: Mapped[int] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
+
+
+class TaskHandoffAck(Base):
+    """接手者对某个上游交付的接收反馈：已接收 / 需要补充。"""
+
+    __tablename__ = "task_handoff_acks"
+    __table_args__ = (UniqueConstraint("task_id", "upstream_task_id", name="uq_task_handoff_ack"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # 接手方任务
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
+    # 交付方（上游）任务
+    upstream_task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
+    # accepted / needs_more
+    status: Mapped[str] = mapped_column(String(20), default="accepted")
+    note: Mapped[str] = mapped_column(Text, default="")
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
 
 class TaskBatch(Base):

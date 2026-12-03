@@ -217,6 +217,52 @@ class TaskUpdate(BaseModel):
     estimated_hours: float | None = None
     rubric_refs: list[str] | None = None
     depends_on: list[int] | None = None
+    # 任务交接：负责人完成时选定交付文件并留一句说明
+    handoff_note: str | None = None
+    handoff_file_ids: list[int] | None = None
+
+
+class HandoffFileOut(BaseModel):
+    id: int
+    filename: str
+    kind: str
+    created_at: datetime
+    download_url: str = ""
+
+
+class UpstreamHandoffOut(BaseModel):
+    upstream_task_id: int
+    upstream_task_title: str
+    owner_name: str | None = None
+    note: str = ""
+    handed_off_at: datetime | None = None
+    files: list[HandoffFileOut] = Field(default_factory=list)
+    # waiting=上游尚未交付 / delivered=待接收 / accepted=已接收 / needs_more=需要补充
+    status: str = "waiting"
+    ack_note: str = ""
+    ack_at: datetime | None = None
+
+
+class WaitingTaskOut(BaseModel):
+    task_id: int
+    task_title: str
+    owner_name: str | None = None
+    ack_status: str | None = None
+
+
+class TaskHandoffOut(BaseModel):
+    task_id: int
+    handoff_note: str = ""
+    handoff_file_ids: list[int] = Field(default_factory=list)
+    handed_off_at: datetime | None = None
+    upstream: list[UpstreamHandoffOut] = Field(default_factory=list)
+    waiting: list[WaitingTaskOut] = Field(default_factory=list)
+
+
+class HandoffAckRequest(BaseModel):
+    upstream_task_id: int
+    status: Literal["accepted", "needs_more"]
+    note: str = ""
 
 
 class BlockRequest(BaseModel):

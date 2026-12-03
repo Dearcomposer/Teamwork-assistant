@@ -103,6 +103,16 @@ async def init_db() -> None:
             "UPDATE projects SET submission_selection_set = TRUE "
             "WHERE submission_file_ids IS NOT NULL AND submission_file_ids::text NOT IN ('[]', 'null')"
         )
+        # 任务交接：交付文件、交接说明与交接时间
+        await conn.exec_driver_sql(
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS handoff_note TEXT NOT NULL DEFAULT ''"
+        )
+        await conn.exec_driver_sql(
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS handoff_file_ids JSON NOT NULL DEFAULT '[]'::json"
+        )
+        await conn.exec_driver_sql(
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS handed_off_at TIMESTAMPTZ"
+        )
         # 提醒：记录风险类型与等级，并把旧的共享已读状态恢复为未解决（已读改为按用户记录）
         await conn.exec_driver_sql("ALTER TABLE reminders ADD COLUMN IF NOT EXISTS code VARCHAR(30) NOT NULL DEFAULT ''")
         await conn.exec_driver_sql(

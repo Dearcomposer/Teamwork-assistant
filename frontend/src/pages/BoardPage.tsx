@@ -1,13 +1,19 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { api, Task } from "../api";
+import { FileAsset, Task, TaskHandoff, api } from "../api";
 import { useApp } from "../context";
 import { dueTone, formatDateTime, formatDue, initials, toDateTimeInput } from "../utils";
 import { useProject } from "./ProjectLayout";
 
 const PRIORITY_LABELS: Record<string, string> = { high: "高", medium: "中", low: "低" };
 const PRIORITY_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2 };
+const HANDOFF_STATUS_LABELS: Record<string, string> = {
+  waiting: "上游未交付",
+  delivered: "待接收",
+  accepted: "已接收",
+  needs_more: "需要补充",
+};
 
 function sortTasks(tasks: Task[]): Task[] {
   return [...tasks].sort((a, b) => {
@@ -213,9 +219,11 @@ export default function BoardPage() {
         <TaskDrawer
           task={activeTask}
           members={project.members}
+          files={project.files}
           isLead={isLead}
           currentUserId={currentUser?.id ?? null}
           onClose={() => setActiveTask(null)}
+          onRefresh={refresh}
           onSaved={async () => {
             setActiveTask(null);
             await refresh();
@@ -234,16 +242,20 @@ function ownerColor(members: { user_id: number; avatar_color: string }[], ownerI
 function TaskDrawer({
   task,
   members,
+  files,
   isLead,
   currentUserId,
   onClose,
+  onRefresh,
   onSaved,
 }: {
   task: Task;
   members: { user_id: number; name: string; avatar_color: string }[];
+  files: FileAsset[];
   isLead: boolean;
   currentUserId: number | null;
   onClose: () => void;
+  onRefresh: () => Promise<void>;
   onSaved: () => Promise<void>;
 }) {
   const isOwner = currentUserId != null && task.owner_id === currentUserId;
@@ -262,6 +274,60 @@ function TaskDrawer({
   const [blockReason, setBlockReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [handoff, setHandoff] = useState<TaskHandoff | null>(null);
+  const [handoffNote, setHandoffNote] = useState("");
+  const [handoffFileIds, setHandoffFileIds] = useState<number[]>([]);
+  const [handoffLoading, setHandoffLoading] = useState(true);
+  const [ackNotes, setAckNotes] = useState<Record<number, string>>({});
+  const [ackBusy, setAckBusy] = useState("");
+
+  const taskFiles = files.filter((file) => file.task_id === task.id);
+
+  useEffect(() => {
+    let cancelled = false;
+    setHandoffLoading(true);
+    api
+      .getTaskHandoff(task.id)
+      .then((data) => {
+        if (cancelled) return;
+        setHandoff(data);
+        setHandoffNote(data.handoff_note);
+        setHandoffFileIds(data.handoff_file_ids);
+      })
+      .catch((err: Error) => {
+        if (!cancelled) setError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setHandoffLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [task.id]);
+
+  const toggleHandoffFile = (fileId: number) => {
+    setHandoffFileIds((prev) =>
+      prev.includes(fileId) ? prev.filter((id) => id !== fileId) : [...prev, fileId],
+    );
+  };
+
+  const ackHandoff = async (upstreamId: number, status: "accepted" | "needs_more") => {
+    setAckBusy(`${upstreamId}-${status}`);
+    setError("");
+    try {
+      const data = await api.ackTaskHandoff(task.id, {
+        upstream_task_id: upstreamId,
+        status,
+        note: ackNotes[upstreamId] ?? "",
+      });
+      setHandoff(data);
+      await onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setAckBusy("");
+    }
+  };
 
   const save = async () => {
     setSaving(true);
@@ -282,6 +348,17 @@ function TaskDrawer({
         }
         const nextOwner = ownerId === "" ? null : Number(ownerId);
         if (nextOwner !== task.owner_id) payload.owner_id = nextOwner;
+      }
+      if (canEditProgress && handoff) {
+        const sortedNext = [...handoffFileIds].sort((a, b) => a - b);
+        const sortedCurrent = [...handoff.handoff_file_ids].sort((a, b) => a - b);
+        if (
+          handoffNote.trim() !== handoff.handoff_note ||
+          sortedNext.join(",") !== sortedCurrent.join(",")
+        ) {
+          payload.handoff_note = handoffNote.trim();
+          payload.handoff_file_ids = handoffFileIds;
+        }
       }
       if (Object.keys(payload).length) {
         await api.updateTask(task.id, payload);
@@ -510,6 +587,161 @@ function TaskDrawer({
             )}
           </div>
         )}
+
+        <div className="handoff-section">
+          <div className="panel-head">
+            <strong>上游交付</strong>
+            <span className="muted small">接手前先确认文件和交接说明</span>
+          </div>
+          {handoffLoading ? (
+            <div className="empty-inline">正在加载交接信息…</div>
+          ) : handoff && handoff.upstream.length > 0 ? (
+            handoff.upstream.map((upstream) => (
+              <div key={upstream.upstream_task_id} className="handoff-item">
+                <div className="handoff-item-head">
+                  <strong>{upstream.upstream_task_title}</strong>
+                  <span className={`pill handoff-status-${upstream.status}`}>
+                    {HANDOFF_STATUS_LABELS[upstream.status] ?? upstream.status}
+                  </span>
+                </div>
+                <span className="muted small">
+                  {upstream.owner_name ?? "未指派"}
+                  {upstream.handed_off_at ? ` · 交接于 ${formatDateTime(upstream.handed_off_at)}` : ""}
+                </span>
+                {upstream.note && <p className="handoff-note">「{upstream.note}」</p>}
+                {upstream.files.length > 0 && (
+                  <div className="handoff-files">
+                    {upstream.files.map((file) => (
+                      <button
+                        key={file.id}
+                        className="chip"
+                        onClick={() => void api.downloadFile(file.id, file.filename)}
+                      >
+                        {file.filename}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {upstream.status === "delivered" && (
+                  <div className="handoff-ack">
+                    <input
+                      value={ackNotes[upstream.upstream_task_id] ?? ""}
+                      onChange={(event) =>
+                        setAckNotes((prev) => ({
+                          ...prev,
+                          [upstream.upstream_task_id]: event.target.value,
+                        }))
+                      }
+                      placeholder="需要补充时写明缺什么（选填）"
+                    />
+                    <div className="inline-actions">
+                      <button
+                        className="btn primary small-btn"
+                        onClick={() => ackHandoff(upstream.upstream_task_id, "accepted")}
+                        disabled={ackBusy !== ""}
+                      >
+                        已接收
+                      </button>
+                      <button
+                        className="btn ghost small-btn"
+                        onClick={() => ackHandoff(upstream.upstream_task_id, "needs_more")}
+                        disabled={ackBusy !== ""}
+                      >
+                        需要补充
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {upstream.status === "needs_more" && upstream.ack_note && (
+                  <span className="muted small">补充要求：{upstream.ack_note}</span>
+                )}
+              </div>
+            ))
+          ) : (
+            <div className="empty-inline">没有上游依赖任务。</div>
+          )}
+
+          <div className="panel-head handoff-subhead">
+            <strong>{canEditProgress ? "我的交付" : "最近一次交接说明"}</strong>
+            {handoff?.handed_off_at && (
+              <span className="muted small">{formatDateTime(handoff.handed_off_at)}</span>
+            )}
+          </div>
+          {canEditProgress ? (
+            <>
+              <label className="field">
+                <span>交接说明</span>
+                <textarea
+                  rows={2}
+                  value={handoffNote}
+                  onChange={(event) => setHandoffNote(event.target.value)}
+                  placeholder="例如：请用表 2 的有效样本，表 1 含测试数据"
+                />
+              </label>
+              <div className="handoff-file-picker">
+                <span className="muted small">交付文件（仅显示关联到本任务的文件）</span>
+                {taskFiles.length > 0 ? (
+                  taskFiles.map((file) => (
+                    <label key={file.id} className="submission-check">
+                      <input
+                        type="checkbox"
+                        checked={handoffFileIds.includes(file.id)}
+                        onChange={() => toggleHandoffFile(file.id)}
+                      />
+                      {file.filename}
+                    </label>
+                  ))
+                ) : (
+                  <span className="muted small">
+                    本任务还没有关联文件，可到材料页上传阶段材料并关联此任务。
+                  </span>
+                )}
+              </div>
+            </>
+          ) : handoff && (handoff.handoff_note || handoff.handoff_file_ids.length) ? (
+            <>
+              {handoff.handoff_note && <p className="handoff-note">「{handoff.handoff_note}」</p>}
+              {handoff.handoff_file_ids.length > 0 && (
+                <div className="handoff-files">
+                  {handoff.handoff_file_ids.map((fileId) => {
+                    const file = files.find((item) => item.id === fileId);
+                    return file ? (
+                      <button
+                        key={file.id}
+                        className="chip"
+                        onClick={() => void api.downloadFile(file.id, file.filename)}
+                      >
+                        {file.filename}
+                      </button>
+                    ) : null;
+                  })}
+                </div>
+              )}
+            </>
+          ) : (
+            <span className="muted small">负责人还没有填写交接说明。</span>
+          )}
+
+          <div className="panel-head handoff-subhead">
+            <strong>谁在等我</strong>
+          </div>
+          {handoff && handoff.waiting.length > 0 ? (
+            <div className="handoff-waiting">
+              {handoff.waiting.map((item) => (
+                <span key={item.task_id} className="owner">
+                  {item.task_title} · {item.owner_name ?? "未指派"}
+                  {item.ack_status === "needs_more"
+                    ? "（需要补充）"
+                    : item.ack_status === "accepted"
+                      ? "（已接收）"
+                      : ""}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <span className="muted small">暂无下游任务。</span>
+          )}
+        </div>
 
         <div className="drawer-people">
           {members.map((member) => (

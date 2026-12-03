@@ -1085,6 +1085,95 @@ textarea {
   margin-top: 14px;
 }
 
+/* task handoff */
+.handoff-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #eef2f7;
+}
+
+.handoff-subhead {
+  margin-top: 8px;
+}
+
+.handoff-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.handoff-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.handoff-note {
+  font-size: 13px;
+  color: #334155;
+}
+
+.handoff-files,
+.handoff-waiting {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.handoff-files .chip {
+  cursor: pointer;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+}
+
+.handoff-ack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.handoff-ack input {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 13px;
+  outline: none;
+}
+
+.handoff-file-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.handoff-status-waiting {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.handoff-status-delivered {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.handoff-status-accepted {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.handoff-status-needs_more {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 /* plan */
 .plan-summary {
   display: flex;

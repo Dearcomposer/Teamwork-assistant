@@ -10,11 +10,13 @@ from app.core.database import get_session
 from app.models import User
 from app.schemas import (
     BlockRequest,
+    HandoffAckRequest,
     ProgressCreate,
     ProgressOut,
     TaskBatchResult,
     TaskBatchSave,
     TaskCreate,
+    TaskHandoffOut,
     TaskOut,
     TaskUpdate,
 )
@@ -125,6 +127,25 @@ async def progress_history(
     project = await project_service.get_project(session, task.project_id)
     ensure_member(project, user.id, "查看进度记录")
     return await task_service.task_progress_history(session, task_id)
+
+
+@router.get("/tasks/{task_id}/handoff", response_model=TaskHandoffOut)
+async def task_handoff(
+    task_id: int,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(current_user)],
+):
+    return await task_service.task_handoff_detail(session, task_id, actor=user)
+
+
+@router.post("/tasks/{task_id}/handoff/ack", response_model=TaskHandoffOut)
+async def ack_task_handoff(
+    task_id: int,
+    payload: HandoffAckRequest,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(current_user)],
+):
+    return await task_service.ack_task_handoff(session, task_id, payload, actor=user)
 
 
 @router.get("/projects/{project_id}/changelog")

@@ -124,6 +124,43 @@ export interface FileAsset {
   download_url: string;
 }
 
+export interface HandoffFile {
+  id: number;
+  filename: string;
+  kind: string;
+  created_at: string;
+  download_url: string;
+}
+
+export interface UpstreamHandoff {
+  upstream_task_id: number;
+  upstream_task_title: string;
+  owner_name: string | null;
+  note: string;
+  handed_off_at: string | null;
+  files: HandoffFile[];
+  /** waiting=上游尚未交付 / delivered=待接收 / accepted=已接收 / needs_more=需要补充 */
+  status: "waiting" | "delivered" | "accepted" | "needs_more";
+  ack_note: string;
+  ack_at: string | null;
+}
+
+export interface WaitingTask {
+  task_id: number;
+  task_title: string;
+  owner_name: string | null;
+  ack_status: string | null;
+}
+
+export interface TaskHandoff {
+  task_id: number;
+  handoff_note: string;
+  handoff_file_ids: number[];
+  handed_off_at: string | null;
+  upstream: UpstreamHandoff[];
+  waiting: WaitingTask[];
+}
+
 export interface Message {
   id: number;
   project_id: number;
@@ -357,6 +394,15 @@ export const api = {
     }),
   addProgress: (id: number, progress: number, note: string) =>
     request(`/tasks/${id}/progress`, { method: "POST", body: JSON.stringify({ progress, note }) }),
+  getTaskHandoff: (taskId: number) => request<TaskHandoff>(`/tasks/${taskId}/handoff`),
+  ackTaskHandoff: (
+    taskId: number,
+    payload: { upstream_task_id: number; status: "accepted" | "needs_more"; note?: string },
+  ) =>
+    request<TaskHandoff>(`/tasks/${taskId}/handoff/ack`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   listMessages: (projectId: number) => request<Message[]>(`/projects/${projectId}/messages`),
   sendMessage: (projectId: number, content: string) =>
     request<Message[]>(`/projects/${projectId}/messages`, {

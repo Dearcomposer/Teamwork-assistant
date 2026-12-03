@@ -12,6 +12,7 @@ from app.models.entities import (
     Task,
     TaskBatch,
     TaskDependency,
+    TaskHandoffAck,
     User,
 )
 
@@ -29,5 +30,6 @@ __all__ = [
     "Task",
     "TaskBatch",
     "TaskDependency",
+    "TaskHandoffAck",
     "User",
 ]

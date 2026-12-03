@@ -4,15 +4,30 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import ChangeLog, ProgressUpdate, Project, Task, TaskBatch, TaskDependency, User
+from app.models import (
+    ChangeLog,
+    FileAsset,
+    ProgressUpdate,
+    Project,
+    Task,
+    TaskBatch,
+    TaskDependency,
+    TaskHandoffAck,
+    User,
+)
 from app.schemas import (
+    HandoffAckRequest,
+    HandoffFileOut,
     ProgressCreate,
     ProgressOut,
     TaskBatchResult,
     TaskBatchSave,
     TaskCreate,
+    TaskHandoffOut,
     TaskOut,
     TaskUpdate,
+    UpstreamHandoffOut,
+    WaitingTaskOut,
 )
 from app.services import dependencies as dependency_service
 from app.services.access import ensure_member, is_lead, member_ids
@@ -21,6 +36,8 @@ from app.services.projects import get_project
 
 # 只能由任务负责人本人修改的字段（状态由进度推导，不再单独存储）
 PROGRESS_FIELDS = {"progress"}
+# 只能由任务负责人填写的交接字段
+HANDOFF_FIELDS = {"handoff_note", "handoff_file_ids"}
 # 只能由项目队长修改的字段
 LEAD_FIELDS = {
     "title",
@@ -71,6 +88,8 @@ def _check_task_permission(project: Project, task: Task, actor: User, keys: set[
     # 队长例外：允许退回进度（是否允许提高在 update_task 里单独校验）
     if keys & PROGRESS_FIELDS and task.owner_id != actor.id and not is_lead(project, actor.id):
         raise ForbiddenError("只有任务负责人可以更新进度")
+    if keys & HANDOFF_FIELDS and task.owner_id != actor.id:
+        raise ForbiddenError("只有任务负责人可以填写交接说明与交付文件")
     if keys & LEAD_FIELDS and not is_lead(project, actor.id):
         raise ForbiddenError("只有项目队长可以调整任务分工与排期")
 
@@ -201,6 +220,12 @@ async def update_task(
     _check_task_permission(project, task, actor, keys)
     if "owner_id" in data and data["owner_id"] is not None and data["owner_id"] not in member_ids(project):
         raise ValidationError("负责人必须是项目成员")
+    if "handoff_note" in data:
+        data["handoff_note"] = (data["handoff_note"] or "").strip()[:500]
+    if "handoff_file_ids" in data:
+        data["handoff_file_ids"] = await _validate_handoff_files(
+            session, project.id, data["handoff_file_ids"] or []
+        )
     if "progress" in data and task.owner_id != actor.id:
         # 队长只能把进度退回，用来处理“负责人标了 100% 但实际未完成”的情况
         if data["progress"] >= task.progress:
@@ -218,6 +243,11 @@ async def update_task(
 
     if depends_on is not None:
         await _replace_dependencies(session, project.id, task.id, depends_on)
+
+    if keys & HANDOFF_FIELDS:
+        # 交接内容清空时同步清掉交接时间，避免下游误以为仍有交付。
+        has_handoff = bool((task.handoff_note or "").strip()) or bool(task.handoff_file_ids)
+        task.handed_off_at = utcnow() if has_handoff else None
 
     if changes or task.progress != old_progress:
         session.add(
@@ -245,6 +275,194 @@ async def update_task(
         await session.execute(select(TaskDependency).where(TaskDependency.task_id == task.id))
     ).scalars().all()
     return task_out(task, [d.depends_on_id for d in deps], users[task.owner_id].name if task.owner_id in users else None)
+
+
+async def _validate_handoff_files(
+    session: AsyncSession, project_id: int, file_ids: list[int]
+) -> list[int]:
+    """交付文件必须属于本项目，返回去重后的 ID 列表。"""
+    unique_ids = list(dict.fromkeys(int(item) for item in file_ids))
+    if not unique_ids:
+        return []
+    valid = set(
+        (
+            await session.execute(
+                select(FileAsset.id).where(
+                    FileAsset.project_id == project_id, FileAsset.id.in_(unique_ids)
+                )
+            )
+        ).scalars().all()
+    )
+    invalid = [file_id for file_id in unique_ids if file_id not in valid]
+    if invalid:
+        raise ValidationError(f"交付文件不属于该项目：{invalid}")
+    return unique_ids
+
+
+def _handoff_file_out(file: FileAsset) -> HandoffFileOut:
+    return HandoffFileOut(
+        id=file.id,
+        filename=file.filename,
+        kind=file.kind,
+        created_at=file.created_at,
+        download_url=f"/api/files/{file.id}/download",
+    )
+
+
+async def task_handoff_detail(
+    session: AsyncSession,
+    task_id: int,
+    actor: User,
+) -> TaskHandoffOut:
+    """返回任务的上游交付、下游等待者与自己的交接说明。"""
+    task = await get_task(session, task_id)
+    project = await get_project_or_404(session, task.project_id)
+    ensure_member(project, actor.id, "查看任务交接")
+
+    deps = (
+        await session.execute(select(TaskDependency).where(TaskDependency.task_id == task.id))
+    ).scalars().all()
+    upstream_ids = [dep.depends_on_id for dep in deps]
+    downstream = (
+        await session.execute(
+            select(TaskDependency).where(TaskDependency.depends_on_id == task.id)
+        )
+    ).scalars().all()
+    downstream_ids = [dep.task_id for dep in downstream]
+
+    related_ids = set(upstream_ids) | set(downstream_ids) | {task.id}
+    tasks = {
+        item.id: item
+        for item in (
+            await session.execute(select(Task).where(Task.id.in_(related_ids)))
+        ).scalars().all()
+    }
+    users = {u.id: u for u in (await session.execute(select(User))).scalars().all()}
+    ack_rows = (
+        await session.execute(select(TaskHandoffAck).where(TaskHandoffAck.task_id.in_(related_ids)))
+    ).scalars().all()
+    ack_map = {(row.task_id, row.upstream_task_id): row for row in ack_rows}
+    files = {
+        file.id: file
+        for file in (
+            await session.execute(select(FileAsset).where(FileAsset.project_id == task.project_id))
+        ).scalars().all()
+    }
+
+    upstream_out: list[UpstreamHandoffOut] = []
+    for upstream_id in upstream_ids:
+        upstream = tasks.get(upstream_id)
+        if upstream is None:
+            continue
+        delivered = [
+            _handoff_file_out(files[file_id])
+            for file_id in (upstream.handoff_file_ids or [])
+            if int(file_id) in files
+        ]
+        ack = ack_map.get((task.id, upstream_id))
+        has_handoff = (
+            upstream.handed_off_at is not None
+            or bool((upstream.handoff_note or "").strip())
+            or bool(delivered)
+        )
+        status = ack.status if ack else ("delivered" if has_handoff else "waiting")
+        upstream_out.append(
+            UpstreamHandoffOut(
+                upstream_task_id=upstream.id,
+                upstream_task_title=upstream.title,
+                owner_name=users[upstream.owner_id].name if upstream.owner_id in users else None,
+                note=upstream.handoff_note or "",
+                handed_off_at=upstream.handed_off_at,
+                files=delivered,
+                status=status,
+                ack_note=ack.note if ack else "",
+                ack_at=ack.updated_at if ack else None,
+            )
+        )
+
+    waiting_out = [
+        WaitingTaskOut(
+            task_id=downstream_task.id,
+            task_title=downstream_task.title,
+            owner_name=(
+                users[downstream_task.owner_id].name
+                if downstream_task.owner_id in users
+                else None
+            ),
+            ack_status=(
+                ack_map[(downstream_task.id, task.id)].status
+                if (downstream_task.id, task.id) in ack_map
+                else None
+            ),
+        )
+        for downstream_task in (tasks.get(task_id) for task_id in downstream_ids)
+        if downstream_task is not None
+    ]
+
+    return TaskHandoffOut(
+        task_id=task.id,
+        handoff_note=task.handoff_note or "",
+        handoff_file_ids=[int(item) for item in (task.handoff_file_ids or [])],
+        handed_off_at=task.handed_off_at,
+        upstream=upstream_out,
+        waiting=waiting_out,
+    )
+
+
+async def ack_task_handoff(
+    session: AsyncSession,
+    task_id: int,
+    payload: HandoffAckRequest,
+    actor: User,
+) -> TaskHandoffOut:
+    """接手者反馈上游交付：已接收 / 需要补充。"""
+    task = await get_task(session, task_id)
+    project = await get_project_or_404(session, task.project_id)
+    ensure_member(project, actor.id, "反馈任务交接")
+    dependency = (
+        await session.execute(
+            select(TaskDependency).where(
+                TaskDependency.task_id == task.id,
+                TaskDependency.depends_on_id == payload.upstream_task_id,
+            )
+        )
+    ).scalars().first()
+    if dependency is None:
+        raise ValidationError("该任务不依赖所选的上游任务")
+    if task.owner_id != actor.id and not is_lead(project, actor.id):
+        raise ForbiddenError("只有任务负责人或队长可以反馈交接")
+
+    note = payload.note.strip()[:500]
+    ack = (
+        await session.execute(
+            select(TaskHandoffAck).where(
+                TaskHandoffAck.task_id == task.id,
+                TaskHandoffAck.upstream_task_id == payload.upstream_task_id,
+            )
+        )
+    ).scalars().first()
+    if ack is None:
+        ack = TaskHandoffAck(task_id=task.id, upstream_task_id=payload.upstream_task_id)
+        session.add(ack)
+    ack.status = payload.status
+    ack.note = note
+    ack.actor_id = actor.id
+    session.add(
+        ChangeLog(
+            project_id=task.project_id,
+            actor_type="user",
+            actor_id=actor.id,
+            action="handoff_acknowledged",
+            payload={
+                "task_id": task.id,
+                "upstream_task_id": payload.upstream_task_id,
+                "status": payload.status,
+                "note": note,
+            },
+        )
+    )
+    await session.commit()
+    return await task_handoff_detail(session, task.id, actor)
 
 
 async def add_progress(
