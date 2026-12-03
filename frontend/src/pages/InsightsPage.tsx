@@ -12,6 +12,24 @@ interface CheckResult {
   checked_at: string;
 }
 
+const READ_STATUS_LABELS: Record<string, string> = {
+  full: "已读取",
+  partial: "部分读取",
+  unreadable: "无法读取",
+};
+
+function readStatusText(file: {
+  read_status?: string;
+  included_chars?: number;
+  total_chars?: number;
+}): string {
+  const label = READ_STATUS_LABELS[file.read_status ?? ""] ?? "已读取";
+  if (file.read_status === "partial") {
+    return `${label}（${file.included_chars ?? 0}/${file.total_chars ?? 0} 字）`;
+  }
+  return label;
+}
+
 export default function InsightsPage() {
   const { project, refresh, isLead } = useProject();
   const [monitorRun, setMonitorRun] = useState<AgentRun | null>(null);
@@ -353,7 +371,7 @@ export default function InsightsPage() {
                       {review.submission.files.map((file) => (
                         <li key={file.id}>
                           {file.filename}
-                          <span className="muted small">{file.readable ? " · 文本可读取" : " · 无法提取文本"}</span>
+                          <span className="muted small"> · {readStatusText(file)}</span>
                         </li>
                       ))}
                     </ul>
@@ -395,6 +413,20 @@ export default function InsightsPage() {
                     </p>
                   </div>
                 </div>
+
+                {review.submission?.files?.length ? (
+                  <div className="submission-read-status">
+                    <h4>文件读取情况</h4>
+                    <ul className="risk-list">
+                      {review.submission.files.map((file) => (
+                        <li key={file.id}>
+                          {file.filename}
+                          <span className="muted small"> · {readStatusText(file)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
 
                 <div className="rubric-list">
                   {reviewHistory.map((item) => (

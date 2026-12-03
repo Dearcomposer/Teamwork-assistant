@@ -67,8 +67,9 @@ def normalize_review(raw: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
-def _submission_snapshot(selected: list[Any]) -> dict[str, Any]:
+def _submission_snapshot(selected: list[Any], digest: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     readable = file_service.readable_submission_files(selected)
+    digest_map = {entry["id"]: entry for entry in (digest or [])}
     return {
         "file_ids": [file.id for file in selected],
         "files": [
@@ -77,6 +78,15 @@ def _submission_snapshot(selected: list[Any]) -> dict[str, Any]:
                 "filename": file.filename,
                 "kind": file.kind,
                 "readable": bool((file.extracted_text or "").strip()),
+                "read_status": digest_map.get(file.id, {}).get(
+                    "read_status", "full" if (file.extracted_text or "").strip() else "unreadable"
+                ),
+                "included_chars": digest_map.get(file.id, {}).get(
+                    "included_chars", len((file.extracted_text or "").strip())
+                ),
+                "total_chars": digest_map.get(file.id, {}).get(
+                    "total_chars", len((file.extracted_text or "").strip())
+                ),
             }
             for file in selected
         ],
@@ -97,6 +107,7 @@ def _pending_materials_review(
     for file in selected:
         if not (file.extracted_text or "").strip():
             missing.append(f"提交文件「{file.filename}」无法提取文本，请上传 txt / md / pdf / docx 等可解析格式")
+    _, digest = file_service.submission_digest(selected)
     return {
         "status": "pending_materials",
         "total_score": None,
@@ -108,7 +119,7 @@ def _pending_materials_review(
             "在材料页把最终提交稿勾选为「本次提交」",
             "确保提交稿是 txt / md / pdf / docx 等可提取文本的格式",
         ],
-        "submission": _submission_snapshot(selected),
+        "submission": _submission_snapshot(selected, digest),
         "rubric": rubric_items,
         "generated_by": "rules",
         "reviewed_at": utcnow().isoformat(),
@@ -120,8 +131,7 @@ async def collect_submission(state: ReviewState) -> dict[str, Any]:
     async with SessionLocal() as session:
         project, tasks, _deps, _deps_map, files, members = await _load_board(session, state["project_id"])
         selected = file_service.select_submission_files(files, project.submission_file_ids)
-        readable = file_service.readable_submission_files(selected)
-        submission_text = file_service.submission_corpus(readable)
+        submission_text, digest = file_service.submission_digest(selected)
         rubric_items = heuristics.parse_rubric(project.rubric_text or "")
         snapshot = {
             "project": {
@@ -150,7 +160,7 @@ async def collect_submission(state: ReviewState) -> dict[str, Any]:
                 {"id": f.id, "filename": f.filename, "kind": f.kind, "has_text": bool(f.extracted_text)}
                 for f in files
             ],
-            "submission": _submission_snapshot(selected),
+            "submission": _submission_snapshot(selected, digest),
             "material_text": submission_text,
         }
         return {"snapshot": snapshot}
@@ -167,7 +177,7 @@ async def rubric_review(state: ReviewState) -> dict[str, Any]:
         if not readable:
             return {"review": _pending_materials_review(project, rubric_items, selected)}
 
-        submission_text = file_service.submission_corpus(readable)
+        submission_text, digest = file_service.submission_digest(selected)
         fallback = heuristics.review_submission(
             project, rubric_items, tasks, files, submission_text, submission_files=readable
         )
@@ -206,7 +216,7 @@ async def rubric_review(state: ReviewState) -> dict[str, Any]:
 
         review = review or fallback
         review["status"] = "scored"
-        review["submission"] = _submission_snapshot(selected)
+        review["submission"] = _submission_snapshot(selected, digest)
         review["rubric"] = rubric_items
         review["reviewed_at"] = utcnow().isoformat()
         review["deadline"] = ensure_utc(project.deadline).isoformat() if project.deadline else None

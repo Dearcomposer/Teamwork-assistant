@@ -225,7 +225,16 @@ export interface ReviewItem {
 
 export interface SubmissionInfo {
   file_ids: number[];
-  files: { id: number; filename: string; kind: string; readable: boolean }[];
+  files: {
+    id: number;
+    filename: string;
+    kind: string;
+    readable: boolean;
+    /** full=已读取 / partial=部分读取 / unreadable=无法读取 */
+    read_status?: "full" | "partial" | "unreadable";
+    included_chars?: number;
+    total_chars?: number;
+  }[];
   readable_count: number;
   has_readable_submission: boolean;
 }

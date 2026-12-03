@@ -132,23 +132,75 @@ def readable_submission_files(files: list[FileAsset]) -> list[FileAsset]:
     return [file for file in files if (file.extracted_text or "").strip()]
 
 
-def submission_corpus(
+def _allocate_budget(lengths: list[int], total_chars: int) -> list[int]:
+    """在总预算内为每份文件公平分配正文字数。
+
+    先按文件数均分额度，再用水位法把剩余预算分给仍需更多内容的文件，
+    避免先拼接的长文件把后面的文件整体挤掉。
+    """
+    allocations = [0] * len(lengths)
+    remaining = max(0, total_chars)
+    active = [index for index, length in enumerate(lengths) if length > 0]
+    while remaining > 0 and active:
+        share = max(1, remaining // len(active))
+        progressed = False
+        for index in list(active):
+            need = lengths[index] - allocations[index]
+            add = min(need, share, remaining)
+            if add > 0:
+                allocations[index] += add
+                remaining -= add
+                progressed = True
+            if allocations[index] >= lengths[index]:
+                active.remove(index)
+            if remaining <= 0:
+                break
+        if not progressed:
+            break
+    return allocations
+
+
+def submission_digest(
     files: list[FileAsset],
     per_file_chars: int = 12_000,
     total_chars: int = 30_000,
-) -> str:
-    """只拼接本次提交文件，并按文件限额，避免长草稿挤掉最终稿。"""
+) -> tuple[str, list[dict]]:
+    """拼接本次提交正文，并返回每份文件的读取情况。
+
+    读取状态：full=已完整读取，partial=部分读取，unreadable=无法读取。
+    """
+    texts = [((file.extracted_text or "").strip()) for file in files]
+    caps = [min(len(text), max(0, per_file_chars)) for text in texts]
+    allocations = _allocate_budget(caps, total_chars)
     parts: list[str] = []
-    used = 0
-    for file in files:
-        text = (file.extracted_text or "").strip()
+    entries: list[dict] = []
+    for file, text, allocation in zip(files, texts, allocations):
         if not text:
+            entries.append(
+                {
+                    "id": file.id,
+                    "filename": file.filename,
+                    "read_status": "unreadable",
+                    "included_chars": 0,
+                    "total_chars": 0,
+                }
+            )
             continue
-        part = f"[文件：{file.filename}]\n{text[:per_file_chars]}"
-        if parts and used + len(part) > total_chars:
-            break
-        parts.append(part)
-        used += len(part)
-    return "\n\n".join(parts)
+        included = text[:allocation]
+        status = "full" if allocation >= len(text) else "partial"
+        entries.append(
+            {
+                "id": file.id,
+                "filename": file.filename,
+                "read_status": status,
+                "included_chars": len(included),
+                "total_chars": len(text),
+            }
+        )
+        if not included:
+            continue
+        note = "\n（内容较长，仅读取前 %d 字）" % len(included) if status == "partial" else ""
+        parts.append(f"[文件：{file.filename}]\n{included}{note}")
+    return "\n\n".join(parts), entries
 
 
