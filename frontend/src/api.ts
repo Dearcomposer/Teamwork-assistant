@@ -170,6 +170,8 @@ export interface ProjectDetail extends Project {
   files: FileAsset[];
   reminders: Reminder[];
   latest_run: AgentRun | null;
+  /** 所有仍在等待确认的运行（分工 / 巡检），与最近一次运行无关 */
+  pending_runs: AgentRun[];
 }
 
 export interface PlanTask {

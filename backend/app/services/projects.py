@@ -357,6 +357,13 @@ async def project_detail(
             .limit(1)
         )
     ).scalars().first()
+    pending_runs = (
+        await session.execute(
+            select(AgentRun)
+            .where(AgentRun.project_id == project_id, AgentRun.status == "waiting_confirmation")
+            .order_by(AgentRun.created_at.desc())
+        )
+    ).scalars().all()
 
     out = ProjectOut(
         id=project.id,
@@ -368,6 +375,7 @@ async def project_detail(
         requirement_text=project.requirement_text,
         rubric_text=project.rubric_text,
         submission_file_ids=list(project.submission_file_ids or []),
+        submission_selection_set=bool(project.submission_selection_set),
         owner_id=project.owner_id,
         created_at=project.created_at,
         members=[member_out(m) for m in project.members],
@@ -384,6 +392,7 @@ async def project_detail(
         ],
         reminders=reminders,
         latest_run=RunOut.model_validate(latest_run) if latest_run else None,
+        pending_runs=[RunOut.model_validate(run) for run in pending_runs],
     )
     return detail
 

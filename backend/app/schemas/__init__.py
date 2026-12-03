@@ -316,3 +316,5 @@ class ProjectDetailOut(ProjectOut):
     files: list[FileOut] = Field(default_factory=list)
     reminders: list[ReminderOut] = Field(default_factory=list)
     latest_run: RunOut | None = None
+    # 所有仍在等待确认的运行（分工 / 巡检），不受最近一次运行影响
+    pending_runs: list[RunOut] = Field(default_factory=list)

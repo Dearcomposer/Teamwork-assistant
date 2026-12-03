@@ -70,7 +70,10 @@ export default function ProjectLayout() {
   }
 
   const left = daysLeft(project.deadline);
-  const waiting = project.latest_run?.status === "waiting_confirmation";
+  // 待确认事项独立查询：不会因为之后又跑了一次评审而丢掉仍在等待确认的分工/巡检。
+  const pendingRuns =
+    project.pending_runs ??
+    (project.latest_run?.status === "waiting_confirmation" ? [project.latest_run] : []);
   const isLead = currentUser != null && project.owner_id === currentUser.id;
   const leadMember =
     project.members.find((member) => member.user_id === project.owner_id) ??
@@ -158,14 +161,21 @@ export default function ProjectLayout() {
               转让队长
             </button>
           )}
-          {waiting && (
-            <Link
-              to={project.latest_run?.graph === "planning" ? "plan" : "insights"}
-              className="waiting-banner"
-            >
-              有一个 Agent 流程等待你确认，点击处理
-            </Link>
-          )}
+          {pendingRuns.map((run) => {
+            const isPlanning = run.graph === "planning";
+            const label = isPlanning ? "分工方案" : "巡检调整";
+            return (
+              <Link
+                key={run.id}
+                to={isPlanning ? "plan" : "insights"}
+                className="waiting-banner"
+              >
+                {isLead
+                  ? `「${label}」等待你确认，点击处理`
+                  : `「${label}」等待队长确认，点击查看`}
+              </Link>
+            );
+          })}
         </div>
 
         {transferOpen && (

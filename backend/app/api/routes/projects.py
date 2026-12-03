@@ -65,7 +65,7 @@ async def update_project(
     ensure_lead(project, user.id, "修改项目设置")
     await project_service.update_project(session, project_id, payload)
     detail = await project_service.project_detail(session, project_id, viewer_id=user.id)
-    return ProjectOut(**detail.model_dump(exclude={"tasks", "files", "reminders", "latest_run"}))
+    return ProjectOut(**detail.model_dump(exclude={"tasks", "files", "reminders", "latest_run", "pending_runs"}))
 
 
 @router.get("/{project_id}/members", response_model=list[MemberOut])
