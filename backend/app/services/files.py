@@ -224,7 +224,8 @@ def submission_digest(
 
 def _version_time(created_at) -> str:
     value = ensure_utc(created_at)
-    return value.strftime("%Y-%m-%d %H:%M") if value else ""
+    # 清单面向用户展示，与页面一致使用本地时间，避免出现比界面上传时间早 8 小时。
+    return value.astimezone().strftime("%Y-%m-%d %H:%M") if value else ""
 
 
 async def submission_package(session: AsyncSession, project: Project) -> tuple[bytes, str]:
