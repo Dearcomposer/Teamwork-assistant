@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { api, Task } from "../api";
 import { useApp } from "../context";
-import { dueTone, formatDate, formatDateTime, initials } from "../utils";
+import { dueTone, formatDateTime, formatDue, initials, toDateTimeInput } from "../utils";
 import { useProject } from "./ProjectLayout";
 
 const PRIORITY_LABELS: Record<string, string> = { high: "高", medium: "中", low: "低" };
@@ -178,7 +178,7 @@ export default function BoardPage() {
                     {task.due_date && (
                       <span className={`due ${tone}`}>
                         {tone === "overdue" ? "已逾期 " : ""}
-                        {formatDate(task.due_date)}
+                        {formatDue(task.due_date)}
                       </span>
                     )}
                   </div>
@@ -254,7 +254,8 @@ function TaskDrawer({
   const [progress, setProgress] = useState(task.progress);
   const [ownerId, setOwnerId] = useState<string>(task.owner_id != null ? String(task.owner_id) : "");
   const [note, setNote] = useState("");
-  const [dueDate, setDueDate] = useState(task.due_date ? task.due_date.slice(0, 10) : "");
+  const [dueDate, setDueDate] = useState(toDateTimeInput(task.due_date));
+  const [dueTouched, setDueTouched] = useState(false);
   const [rollbackValue, setRollbackValue] = useState(Math.max(0, task.progress - 10));
   const [rollbackNote, setRollbackNote] = useState("");
   const [blockOpen, setBlockOpen] = useState(false);
@@ -275,7 +276,10 @@ function TaskDrawer({
       }
       const payload: Record<string, unknown> = {};
       if (canEditSchedule) {
-        payload.due_date = dueDate ? `${dueDate}T12:00:00Z` : null;
+        // 只有用户实际改过截止时间才发送该字段，避免改派负责人时把原时分覆盖掉。
+        if (dueTouched) {
+          payload.due_date = dueDate ? new Date(dueDate).toISOString() : null;
+        }
         const nextOwner = ownerId === "" ? null : Number(ownerId);
         if (nextOwner !== task.owner_id) payload.owner_id = nextOwner;
       }
@@ -394,12 +398,16 @@ function TaskDrawer({
             </label>
           )}
           <label className="field">
-            <span>截止日期</span>
+            <span>截止时间（本地时间）</span>
             <input
-              type="date"
+              type="datetime-local"
+              step={60}
               value={dueDate}
               disabled={!canEditSchedule}
-              onChange={(event) => setDueDate(event.target.value)}
+              onChange={(event) => {
+                setDueDate(event.target.value);
+                setDueTouched(true);
+              }}
             />
           </label>
           <label className="field">

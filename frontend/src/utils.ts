@@ -53,6 +53,32 @@ export function dateInput(value?: string | null): string {
   return value ? value.slice(0, 10) : "";
 }
 
+/** 把后端的 UTC 时间转成 <input type="datetime-local"> 需要的本地时间。 */
+export function toDateTimeInput(value?: string | null): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (num: number) => String(num).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}`;
+}
+
+/** 展示截止时间：按后端约定存为 12:00 UTC 的为纯日期，否则显示本地时分。 */
+export function formatDue(value?: string | null): string {
+  if (!value) return "未设置";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value.slice(0, 10);
+  const dateOnly = date.getUTCHours() === 12 && date.getUTCMinutes() === 0;
+  if (dateOnly) return formatDate(value);
+  return date.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export function daysLeft(value?: string | null): number | null {
   if (!value) return null;
   const deadline = new Date(value);
