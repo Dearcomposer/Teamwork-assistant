@@ -230,6 +230,7 @@ function TaskDrawer({
   const canEditProgress = isOwner;
   const canEditSchedule = isLead;
   const canBlock = isOwner || isLead;
+  const canAckHandoff = isOwner || isLead;
   const canRollback = isLead && !isOwner && task.progress > 0;
   const [progress, setProgress] = useState(task.progress);
   const [ownerId, setOwnerId] = useState<string>(task.owner_id != null ? String(task.owner_id) : "");
@@ -590,7 +591,7 @@ function TaskDrawer({
                     ))}
                   </div>
                 )}
-                {upstream.status === "delivered" && (
+                {canAckHandoff && upstream.status === "delivered" && (
                   <div className="handoff-ack">
                     <input
                       value={ackNotes[upstream.upstream_task_id] ?? ""}
