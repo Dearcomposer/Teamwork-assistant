@@ -144,6 +144,26 @@ function Get-UriPort($uri) {
     return 0
 }
 
+# 端口可通不代表数据库可用：必须用 pg.uri 里的用户/数据库实际连接，并校验数据目录。
+# 返回 local_pg.py 的退出码：0=本项目实例可复用；3=端口被别的实例占用；4=无人监听；5=无法确认。
+$LocalPgScript = Join-Path $Backend 'scripts\local_pg.py'
+
+function Get-LocalPgStatus($python, $uri) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        # 捕获探测输出，避免它混进返回值（否则 $status 会变成数组，判断失效）。
+        $output = & $python $LocalPgScript --check-uri $uri 2>&1
+        $code = $LASTEXITCODE
+        if ($null -ne $output) {
+            $output | ForEach-Object { Write-Host ("  " + $_) -ForegroundColor DarkGray }
+        }
+        return [int]$code
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
 function Initialize-Database($python) {
     $uriFile = Join-Path $Backend 'data\pg.uri'
     $dbUrl = $env:DATABASE_URL
@@ -165,11 +185,48 @@ function Initialize-Database($python) {
     if (Test-Path $uriFile) {
         $uri = (Get-Content $uriFile -Raw).Trim()
         $port = Get-UriPort $uri
-        if ($port -gt 0 -and (Test-TcpPort $port)) {
-            Write-Step "复用已运行的本地 PostgreSQL（127.0.0.1:$port）"
-            return
+        if ($port -gt 0) {
+            $status = Get-LocalPgStatus $python $uri
+            # 实例可能正在启动/恢复（PostgreSQL 返回 57P03），短暂等待后再判定。
+            $deadline = (Get-Date).AddSeconds(15)
+            while ($status -eq 5 -and (Get-Date) -lt $deadline) {
+                Start-Sleep -Seconds 1
+                $status = Get-LocalPgStatus $python $uri
+            }
+            if ($status -eq 0) {
+                Write-Step "复用已运行的本地 PostgreSQL（127.0.0.1:$port，已通过实际连接校验）"
+                return
+            }
+            if ($status -eq 3) {
+                throw "端口 $port 已被其他 PostgreSQL 实例占用：用 pg.uri 中的账号/数据库连接失败，或该实例的数据目录不是本项目的 backend\data\pgdata。为避免误连其他项目的数据库，已停止启动。请先停止占用该端口的实例，或设置 GWA_PG_PORT 换一个端口，或设置 DATABASE_URL 指向要使用的数据库。"
+            }
+            if ($status -eq 5) {
+                throw "端口 $port 被占用但无法确认是本项目的 PostgreSQL：用 pg.uri 中的账号连接校验失败。为避免误连其他项目的数据库，已停止启动。请检查占用进程（netstat -ano | findstr :$port），或设置 DATABASE_URL 指向要使用的数据库。"
+            }
+            Write-Host "端口 $port 上没有 PostgreSQL 在监听（pg.uri 已过期），将重新启动本地实例。" -ForegroundColor Yellow
         }
         Remove-Item $uriFile -Force -ErrorAction SilentlyContinue
+    }
+
+    # 没有 pg.uri 时也要确认固定端口不是别的项目实例，避免 pg_ctl 启动失败后才超时。
+    $dbPort = 55432
+    if ($env:GWA_PG_PORT -match '^\d+$') { $dbPort = [int]$env:GWA_PG_PORT }
+    if (Test-TcpPort $dbPort) {
+        $defaultUri = "postgresql://postgres:@127.0.0.1:$dbPort/postgres"
+        $status = Get-LocalPgStatus $python $defaultUri
+        if ($status -eq 5) {
+            $deadline = (Get-Date).AddSeconds(15)
+            while ($status -eq 5 -and (Get-Date) -lt $deadline) {
+                Start-Sleep -Seconds 1
+                $status = Get-LocalPgStatus $python $defaultUri
+            }
+        }
+        if ($status -eq 3 -or $status -eq 5) {
+            throw "端口 $dbPort 已被其他 PostgreSQL 实例或进程占用（无法用本项目的账号连接校验，或实例身份不匹配）。为避免误连其他项目的数据库，已停止启动。请先停止占用该端口的实例，或设置 GWA_PG_PORT 换一个端口，或设置 DATABASE_URL 指向要使用的数据库。"
+        }
+        if ($status -eq 0) {
+            Write-Host "端口 $dbPort 上仍是本项目的 PostgreSQL（pg.uri 缺失），直接复用。" -ForegroundColor Yellow
+        }
     }
 
     & $python -c "import pgserver" 2>$null
@@ -185,9 +242,15 @@ function Initialize-Database($python) {
         if (Test-Path $uriFile) {
             $uri = (Get-Content $uriFile -Raw).Trim()
             $port = Get-UriPort $uri
-            if ($port -gt 0 -and (Test-TcpPort $port)) {
-                Write-Step "本地 PostgreSQL 已就绪（127.0.0.1:$port）"
-                return
+            if ($port -gt 0) {
+                $status = Get-LocalPgStatus $python $uri
+                if ($status -eq 0) {
+                    Write-Step "本地 PostgreSQL 已就绪（127.0.0.1:$port，已通过实际连接校验）"
+                    return
+                }
+                if ($status -eq 3) {
+                    throw "端口 $port 被其他 PostgreSQL 实例占用：启动过程中检测到该端口上的数据库不是本项目实例。请停止占用该端口的实例后重试，或设置 GWA_PG_PORT 换一个端口。"
+                }
             }
         }
         Start-Sleep -Seconds 1

@@ -23,6 +23,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 DATA_DIR = BACKEND_DIR / "data"
@@ -39,6 +40,14 @@ DEFAULT_PORT = 55432
 START_TIMEOUT = int(os.getenv("GWA_PG_START_TIMEOUT", "90"))
 MAX_ATTEMPTS = 3
 LEGACY_LOG = PGDATA_DIR / "log"
+
+# --check-uri 的退出码：供启动脚本区分“可复用”“端口被别的实例占用”“没人监听”。
+PROBE_OURS = 0
+PROBE_INVALID_URI = 2
+PROBE_FOREIGN_INSTANCE = 3
+PROBE_NO_LISTENER = 4
+PROBE_UNKNOWN = 5
+PROBE_CONNECT_TIMEOUT = 3
 
 
 def _postgres_bin() -> Path:
@@ -273,7 +282,107 @@ def _write_uri(info: dict) -> str:
     return uri
 
 
+def _parse_uri(uri: str) -> dict:
+    parsed = urlparse(uri.strip())
+    if parsed.scheme not in {"postgres", "postgresql", "postgresql+psycopg"}:
+        raise ValueError(f"不支持的连接串协议：{parsed.scheme or '(空)'}")
+    return {
+        "host": parsed.hostname or HOST,
+        "port": parsed.port or DEFAULT_PORT,
+        "user": unquote(parsed.username or "postgres"),
+        "password": unquote(parsed.password or ""),
+        "dbname": unquote((parsed.path or "/postgres").lstrip("/")) or "postgres",
+    }
+
+
+def _port_listening(port: int) -> bool:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(0.5)
+    try:
+        return sock.connect_ex((HOST, port)) == 0
+    finally:
+        sock.close()
+
+
+def probe_uri(uri: str) -> int:
+    """用 pg.uri 里的用户/数据库真实连接一次，并校验数据目录是否属于本项目。
+
+    只检测 TCP 端口会被其他项目的 PostgreSQL 误判为“已就绪”，导致后端连到
+    别人的实例后登录失败。因此这里要求连接成功且 data_directory 与本项目一致。
+    """
+    try:
+        info = _parse_uri(uri)
+    except ValueError as exc:
+        print(f"pg.uri 内容无法解析：{exc}", file=sys.stderr)
+        return PROBE_INVALID_URI
+    port = info["port"]
+    target = f"{info['user']}@{info['host']}:{port}/{info['dbname']}"
+    if not _port_listening(port):
+        print(f"{info['host']}:{port} 上没有 PostgreSQL 监听（pg.uri 可能是上次运行留下的）。", flush=True)
+        return PROBE_NO_LISTENER
+
+    try:
+        import psycopg
+    except ImportError:
+        print("缺少 psycopg，无法完成连接校验；请先安装后端依赖（requirements.txt）。", file=sys.stderr)
+        return PROBE_UNKNOWN
+
+    try:
+        with psycopg.connect(
+            host=info["host"],
+            port=port,
+            user=info["user"],
+            password=info["password"],
+            dbname=info["dbname"],
+            connect_timeout=PROBE_CONNECT_TIMEOUT,
+        ) as conn:
+            data_dir = conn.execute("SHOW data_directory").fetchone()[0]
+    except Exception as exc:  # psycopg.OperationalError 及其子类
+        message = str(exc).strip().splitlines()
+        message = message[0] if message else exc.__class__.__name__
+        print(f"用 {target} 连接失败：{message}", file=sys.stderr)
+        lowered = message.lower()
+        if "connection refused" in lowered or "could not connect" in lowered:
+            return PROBE_NO_LISTENER
+        # 启动/恢复过程中 PostgreSQL 会返回 57P03，属于“暂时不可用”，不能据此判定为别的实例。
+        if "starting up" in lowered or "57p03" in lowered:
+            return PROBE_UNKNOWN
+        return PROBE_FOREIGN_INSTANCE
+
+    expected = os.path.normcase(os.path.realpath(PGDATA_DIR))
+    actual = os.path.normcase(os.path.realpath(data_dir))
+    if actual != expected:
+        print(
+            f"端口 {port} 上的 PostgreSQL 不是本项目实例：数据目录为 {data_dir}，"
+            f"本项目为 {PGDATA_DIR}。",
+            file=sys.stderr,
+        )
+        return PROBE_FOREIGN_INSTANCE
+    print(f"连接校验通过：{target} 属于本项目实例（数据目录 {data_dir}）。", flush=True)
+    return PROBE_OURS
+
+
+def _check_uri_command() -> int:
+    """--check-uri [连接串]：校验 pg.uri 指向的实例是否可安全复用。"""
+    index = sys.argv.index("--check-uri")
+    rest = [arg for arg in sys.argv[index + 1:] if arg != "--check-uri"]
+    if rest:
+        uri = rest[0]
+    else:
+        if not URI_FILE.exists():
+            print(f"未找到 {URI_FILE}。", file=sys.stderr)
+            return PROBE_INVALID_URI
+        uri = URI_FILE.read_text(encoding="utf-8").strip()
+        if not uri:
+            print(f"{URI_FILE} 内容为空。", file=sys.stderr)
+            return PROBE_INVALID_URI
+    return probe_uri(uri)
+
+
 def main() -> int:
+    if "--check-uri" in sys.argv:
+        return _check_uri_command()
+
     if "--stop" in sys.argv:
         info = _running_instance()
         if info is None:
